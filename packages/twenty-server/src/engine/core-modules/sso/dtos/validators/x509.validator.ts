@@ -13,18 +13,19 @@ import { getCertificateBase64Body } from 'src/engine/core-modules/sso/utils/get-
 
 @ValidatorConstraint({ async: false })
 export class IsX509CertificateConstraint implements ValidatorConstraintInterface {
-  // oxlint-disable-next-line typescript/no-explicit-any
-  validate(value: any) {
+  validate(value: unknown) {
     if (typeof value !== 'string') {
       return false;
     }
 
     try {
-      const der = Buffer.from(getCertificateBase64Body(value), 'base64');
+      const base64Body = getCertificateBase64Body(value);
 
-      const cert = new crypto.X509Certificate(der);
+      const cert = new crypto.X509Certificate(
+        Buffer.from(base64Body, 'base64'),
+      );
 
-      return cert instanceof crypto.X509Certificate;
+      return cert.raw.toString('base64') === base64Body;
     } catch {
       return false;
     }

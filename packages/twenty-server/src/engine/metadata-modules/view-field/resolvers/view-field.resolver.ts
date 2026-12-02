@@ -28,15 +28,21 @@ export class ViewFieldResolver {
     @Args('viewId', { type: () => String }) viewId: string,
     @AuthWorkspace() workspace: WorkspaceEntity,
   ): Promise<ViewFieldDTO[]> {
-    return this.viewFieldService.findByViewId(workspace.id, viewId);
+    return this.viewFieldService.findByViewId({
+      workspaceId: workspace.id,
+      viewId,
+    });
   }
 
   @Query(() => ViewFieldDTO, { nullable: true })
   async getViewField(
     @Args('id', { type: () => String }) id: string,
     @AuthWorkspace() workspace: WorkspaceEntity,
-  ): Promise<ViewFieldDTO | null> {
-    return this.viewFieldService.findById(id, workspace.id);
+  ): Promise<ViewFieldDTO> {
+    return this.viewFieldService.findByIdOrThrow({
+      id,
+      workspaceId: workspace.id,
+    });
   }
 
   @Mutation(() => ViewFieldDTO)

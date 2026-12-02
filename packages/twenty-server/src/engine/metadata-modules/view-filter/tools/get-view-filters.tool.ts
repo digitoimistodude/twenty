@@ -19,6 +19,7 @@ const getViewFiltersInputSchema = z.object({
 
 @DefineTool({
   name: 'get_view_filters',
+  isReadOnly: true,
   category: ToolCategory.VIEW,
   accessPolicy: VIEW_FILTER_ACCESS_POLICY,
   description:
@@ -37,10 +38,10 @@ export class GetViewFiltersTool extends BaseTool<
     input,
     context: { workspaceId },
   }: ToolExecuteArgs<typeof getViewFiltersInputSchema>): Promise<ToolOutput> {
-    const filters = await this.viewFilterService.findByViewId(
+    const filters = await this.viewFilterService.findByViewId({
       workspaceId,
-      input.viewId,
-    );
+      viewId: input.viewId,
+    });
 
     return {
       success: true,

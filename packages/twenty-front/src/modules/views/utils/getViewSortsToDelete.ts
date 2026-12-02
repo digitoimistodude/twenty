@@ -1,6 +1,6 @@
-import { isDefined } from 'twenty-shared/utils';
 import { type ViewSort } from '@/views/types/ViewSort';
-import { findCorrespondingViewSort } from '@/views/utils/findCorrespondingViewSort';
+import { isViewSortOnSameField } from '@/views/utils/isViewSortOnSameField';
+import { compareStrictlyExceptForNullAndUndefined } from '~/utils/compareStrictlyExceptForNullAndUndefined';
 
 export const getViewSortsToDelete = (
   currentViewSorts: ViewSort[],
@@ -8,6 +8,12 @@ export const getViewSortsToDelete = (
 ) => {
   return currentViewSorts.filter(
     (currentViewSort) =>
-      !isDefined(findCorrespondingViewSort(newViewSorts, currentViewSort)),
+      !newViewSorts.some(
+        (newViewSort) =>
+          compareStrictlyExceptForNullAndUndefined(
+            currentViewSort.id,
+            newViewSort.id,
+          ) || isViewSortOnSameField(currentViewSort, newViewSort),
+      ),
   );
 };

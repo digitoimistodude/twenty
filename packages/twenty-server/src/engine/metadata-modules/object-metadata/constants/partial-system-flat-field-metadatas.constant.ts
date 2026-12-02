@@ -36,6 +36,7 @@ const PARTIAL_ID_FIELD = {
   overrides: null,
   morphId: null,
   universalSettings: null,
+  formula: null,
   relationTargetObjectMetadataUniversalIdentifier: null,
   relationTargetFieldMetadataUniversalIdentifier: null,
   viewFilterUniversalIdentifiers: [],
@@ -48,6 +49,9 @@ const PARTIAL_ID_FIELD = {
   viewSortUniversalIdentifiers: [],
   searchFieldMetadataUniversalIdentifiers: [],
   fieldMetadataOptionUniversalIdentifiers: [],
+  rowLevelPermissionPredicateUniversalIdentifiers: [],
+  relationRowLevelPermissionPredicateUniversalIdentifiers: [],
+  workspaceMemberRowLevelPermissionPredicateUniversalIdentifiers: [],
 } as const satisfies PartialSystemFlatFieldMetadata<FieldMetadataType.UUID>;
 
 const PARTIAL_CREATED_AT_FIELD = {
@@ -71,6 +75,7 @@ const PARTIAL_CREATED_AT_FIELD = {
   overrides: null,
   morphId: null,
   universalSettings: null,
+  formula: null,
   relationTargetObjectMetadataUniversalIdentifier: null,
   relationTargetFieldMetadataUniversalIdentifier: null,
   viewFilterUniversalIdentifiers: [],
@@ -83,6 +88,9 @@ const PARTIAL_CREATED_AT_FIELD = {
   viewSortUniversalIdentifiers: [],
   searchFieldMetadataUniversalIdentifiers: [],
   fieldMetadataOptionUniversalIdentifiers: [],
+  rowLevelPermissionPredicateUniversalIdentifiers: [],
+  relationRowLevelPermissionPredicateUniversalIdentifiers: [],
+  workspaceMemberRowLevelPermissionPredicateUniversalIdentifiers: [],
 } as const satisfies PartialSystemFlatFieldMetadata<FieldMetadataType.DATE_TIME>;
 
 const PARTIAL_UPDATED_AT_FIELD = {
@@ -106,6 +114,7 @@ const PARTIAL_UPDATED_AT_FIELD = {
   overrides: null,
   morphId: null,
   universalSettings: null,
+  formula: null,
   relationTargetObjectMetadataUniversalIdentifier: null,
   relationTargetFieldMetadataUniversalIdentifier: null,
   viewFilterUniversalIdentifiers: [],
@@ -118,6 +127,9 @@ const PARTIAL_UPDATED_AT_FIELD = {
   viewSortUniversalIdentifiers: [],
   searchFieldMetadataUniversalIdentifiers: [],
   fieldMetadataOptionUniversalIdentifiers: [],
+  rowLevelPermissionPredicateUniversalIdentifiers: [],
+  relationRowLevelPermissionPredicateUniversalIdentifiers: [],
+  workspaceMemberRowLevelPermissionPredicateUniversalIdentifiers: [],
 } as const satisfies PartialSystemFlatFieldMetadata<FieldMetadataType.DATE_TIME>;
 
 const PARTIAL_DELETED_AT_FIELD = {
@@ -141,6 +153,7 @@ const PARTIAL_DELETED_AT_FIELD = {
   overrides: null,
   morphId: null,
   universalSettings: null,
+  formula: null,
   relationTargetObjectMetadataUniversalIdentifier: null,
   relationTargetFieldMetadataUniversalIdentifier: null,
   viewFilterUniversalIdentifiers: [],
@@ -153,6 +166,9 @@ const PARTIAL_DELETED_AT_FIELD = {
   viewSortUniversalIdentifiers: [],
   searchFieldMetadataUniversalIdentifiers: [],
   fieldMetadataOptionUniversalIdentifiers: [],
+  rowLevelPermissionPredicateUniversalIdentifiers: [],
+  relationRowLevelPermissionPredicateUniversalIdentifiers: [],
+  workspaceMemberRowLevelPermissionPredicateUniversalIdentifiers: [],
 } as const satisfies PartialSystemFlatFieldMetadata<FieldMetadataType.DATE_TIME>;
 
 const PARTIAL_CREATED_BY_FIELD = {
@@ -176,6 +192,7 @@ const PARTIAL_CREATED_BY_FIELD = {
   overrides: null,
   morphId: null,
   universalSettings: null,
+  formula: null,
   relationTargetObjectMetadataUniversalIdentifier: null,
   relationTargetFieldMetadataUniversalIdentifier: null,
   viewFilterUniversalIdentifiers: [],
@@ -188,6 +205,9 @@ const PARTIAL_CREATED_BY_FIELD = {
   viewSortUniversalIdentifiers: [],
   searchFieldMetadataUniversalIdentifiers: [],
   fieldMetadataOptionUniversalIdentifiers: [],
+  rowLevelPermissionPredicateUniversalIdentifiers: [],
+  relationRowLevelPermissionPredicateUniversalIdentifiers: [],
+  workspaceMemberRowLevelPermissionPredicateUniversalIdentifiers: [],
 } as const satisfies PartialSystemFlatFieldMetadata<FieldMetadataType.ACTOR>;
 
 const PARTIAL_UPDATED_BY_FIELD = {
@@ -211,6 +231,7 @@ const PARTIAL_UPDATED_BY_FIELD = {
   overrides: null,
   morphId: null,
   universalSettings: null,
+  formula: null,
   relationTargetObjectMetadataUniversalIdentifier: null,
   relationTargetFieldMetadataUniversalIdentifier: null,
   viewFilterUniversalIdentifiers: [],
@@ -223,6 +244,9 @@ const PARTIAL_UPDATED_BY_FIELD = {
   viewSortUniversalIdentifiers: [],
   searchFieldMetadataUniversalIdentifiers: [],
   fieldMetadataOptionUniversalIdentifiers: [],
+  rowLevelPermissionPredicateUniversalIdentifiers: [],
+  relationRowLevelPermissionPredicateUniversalIdentifiers: [],
+  workspaceMemberRowLevelPermissionPredicateUniversalIdentifiers: [],
 } as const satisfies PartialSystemFlatFieldMetadata<FieldMetadataType.ACTOR>;
 
 const PARTIAL_POSITION_FIELD = {
@@ -246,6 +270,7 @@ const PARTIAL_POSITION_FIELD = {
   overrides: null,
   morphId: null,
   universalSettings: null,
+  formula: null,
   relationTargetObjectMetadataUniversalIdentifier: null,
   relationTargetFieldMetadataUniversalIdentifier: null,
   viewFilterUniversalIdentifiers: [],
@@ -258,6 +283,9 @@ const PARTIAL_POSITION_FIELD = {
   viewSortUniversalIdentifiers: [],
   searchFieldMetadataUniversalIdentifiers: [],
   fieldMetadataOptionUniversalIdentifiers: [],
+  rowLevelPermissionPredicateUniversalIdentifiers: [],
+  relationRowLevelPermissionPredicateUniversalIdentifiers: [],
+  workspaceMemberRowLevelPermissionPredicateUniversalIdentifiers: [],
 } as const satisfies PartialSystemFlatFieldMetadata<FieldMetadataType.POSITION>;
 
 const PARTIAL_SEARCH_VECTOR_FIELD = {
@@ -283,6 +311,7 @@ const PARTIAL_SEARCH_VECTOR_FIELD = {
   morphId: null,
   // universalSettings for searchVector is computed at runtime from the object's searchFieldMetadata targets
   universalSettings: null,
+  formula: null,
   relationTargetObjectMetadataUniversalIdentifier: null,
   relationTargetFieldMetadataUniversalIdentifier: null,
   viewFilterUniversalIdentifiers: [],
@@ -295,6 +324,9 @@ const PARTIAL_SEARCH_VECTOR_FIELD = {
   viewSortUniversalIdentifiers: [],
   searchFieldMetadataUniversalIdentifiers: [],
   fieldMetadataOptionUniversalIdentifiers: [],
+  rowLevelPermissionPredicateUniversalIdentifiers: [],
+  relationRowLevelPermissionPredicateUniversalIdentifiers: [],
+  workspaceMemberRowLevelPermissionPredicateUniversalIdentifiers: [],
 } as const satisfies PartialSystemFlatFieldMetadata<FieldMetadataType.TS_VECTOR>;
 
 export const PARTIAL_SYSTEM_FLAT_FIELD_METADATAS = {

@@ -1,3 +1,6 @@
+import { ApplicationLogicFunctionExportService } from 'src/engine/core-modules/application/application-manifest/services/application-logic-function-export.service';
+import { APPLICATION_EXPORT_FILE_BUDGET_BYTES } from 'src/engine/core-modules/application/application-manifest/constants/application-export-file-budget-bytes.constant';
+import { ApplicationPublicAssetExportService } from 'src/engine/core-modules/application/application-manifest/services/application-public-asset-export.service';
 import { Injectable } from '@nestjs/common';
 
 import { type Manifest } from 'twenty-shared/application';
@@ -11,6 +14,7 @@ import { assertFlatApplicationIsExportable } from 'src/engine/core-modules/appli
 import { classifyApplicationFlatEntities } from 'src/engine/core-modules/application/application-manifest/utils/classify-application-flat-entities.util';
 import { getApplicationSubAllFlatEntityMaps } from 'src/engine/core-modules/application/application-manifest/utils/get-application-sub-all-flat-entity-maps.util';
 import { reconstructAgentsManifest } from 'src/engine/core-modules/application/application-manifest/utils/reconstruct-agents-manifest.util';
+import { buildFormulaFieldDescriptorsFromUniversalFlatEntityMaps } from 'src/engine/metadata-modules/formula-field/utils/build-formula-field-descriptors-from-universal-flat-entity-maps.util';
 import { reconstructDataModelManifest } from 'src/engine/core-modules/application/application-manifest/utils/reconstruct-data-model-manifest.util';
 import { getResolvableReferenceUniversalIdentifiers } from 'src/engine/core-modules/application/application-manifest/utils/get-resolvable-reference-universal-identifiers.util';
 import { reconstructNavigationMenuItemsManifest } from 'src/engine/core-modules/application/application-manifest/utils/reconstruct-navigation-menu-items-manifest.util';
@@ -51,6 +55,8 @@ const findUniversalIdentifierById = ({
 export class ApplicationManifestExportService {
   constructor(
     private readonly workspaceCacheService: WorkspaceCacheService,
+    private readonly applicationPublicAssetExportService: ApplicationPublicAssetExportService,
+    private readonly applicationLogicFunctionExportService: ApplicationLogicFunctionExportService,
     private readonly applicationFrontComponentExportService: ApplicationFrontComponentExportService,
     private readonly applicationDependencyFilesService: ApplicationDependencyFilesService,
     private readonly applicationTranslationCacheService: ApplicationTranslationCacheService,
@@ -64,11 +70,17 @@ export class ApplicationManifestExportService {
     applicationUniversalIdentifier,
     shouldIncludeDependencies = false,
     shouldIncludeSourceFiles = false,
+    shouldIncludeSourceDependencies = false,
+    shouldIncludeLogicFunctionSources = false,
+    shouldIncludePublicAssets = false,
   }: {
     workspaceId: string;
     applicationUniversalIdentifier: string;
     shouldIncludeDependencies?: boolean;
     shouldIncludeSourceFiles?: boolean;
+    shouldIncludeSourceDependencies?: boolean;
+    shouldIncludeLogicFunctionSources?: boolean;
+    shouldIncludePublicAssets?: boolean;
   }): Promise<ApplicationExport> {
     const { flatApplicationMaps, ...allFlatEntityMaps } =
       await this.workspaceCacheService.getOrRecompute(workspaceId, [
@@ -107,7 +119,27 @@ export class ApplicationManifestExportService {
       fields,
       indexes,
       coverage: dataModelCoverage,
-    } = reconstructDataModelManifest({ applicationAllFlatEntityMaps });
+    } = reconstructDataModelManifest({
+      applicationAllFlatEntityMaps,
+      getFormulaFields: (objectUniversalIdentifier) => {
+        const universalFlatObjectMetadata =
+          allFlatEntityMaps.flatObjectMetadataMaps.byUniversalIdentifier[
+            objectUniversalIdentifier
+          ];
+
+        if (!isDefined(universalFlatObjectMetadata)) {
+          return [];
+        }
+
+        return buildFormulaFieldDescriptorsFromUniversalFlatEntityMaps({
+          universalFlatObjectMetadata,
+          universalFlatObjectMetadataMaps:
+            allFlatEntityMaps.flatObjectMetadataMaps,
+          universalFlatFieldMetadataMaps:
+            allFlatEntityMaps.flatFieldMetadataMaps,
+        });
+      },
+    });
     const exportedObjectUniversalIdentifiers = new Set(
       objects.map(({ universalIdentifier }) => universalIdentifier),
     );
@@ -140,6 +172,13 @@ export class ApplicationManifestExportService {
           { workspaceId, applicationUniversalIdentifier },
         )
       : [];
+    const fileBudget = {
+      remainingBytes: Math.max(
+        0,
+        APPLICATION_EXPORT_FILE_BUDGET_BYTES -
+          Buffer.byteLength(JSON.stringify(dependencyFiles)),
+      ),
+    };
     const {
       frontComponents,
       files: sourceFiles,
@@ -150,6 +189,8 @@ export class ApplicationManifestExportService {
         applicationUniversalIdentifier,
         applicationAllFlatEntityMaps,
         shouldIncludeSourceFiles,
+        shouldIncludeSourceDependencies,
+        fileBudget,
       },
     );
     const {
@@ -181,6 +222,21 @@ export class ApplicationManifestExportService {
             metadataName: 'pageLayout',
           }),
       });
+    const {
+      logicFunctions,
+      files: logicFunctionFiles,
+      coverage: logicFunctionsCoverage,
+    } = await this.applicationLogicFunctionExportService.exportLogicFunctions({
+      workspaceId,
+      applicationUniversalIdentifier,
+      applicationAllFlatEntityMaps,
+      allFlatEntityMaps,
+      shouldIncludeLogicFunctionSources,
+      fileBudget,
+      exportedFiles: sourceFiles,
+    });
+    sourceFiles.push(...logicFunctionFiles);
+
     const { workspaceCustomFlatApplication } =
       await this.applicationService.findWorkspaceTwentyStandardAndCustomApplicationOrThrow(
         { workspaceId },
@@ -229,25 +285,38 @@ export class ApplicationManifestExportService {
         )
       : undefined;
 
+    const {
+      publicAssets,
+      files: publicAssetFiles,
+      coverage: publicAssetCoverage,
+    } = shouldIncludePublicAssets
+      ? await this.applicationPublicAssetExportService.exportPublicAssets({
+          workspaceId,
+          applicationId: flatApplication.id,
+          applicationUniversalIdentifier,
+          fileBudget,
+        })
+      : { publicAssets: [], files: [], coverage: [] };
+
     const manifest: Manifest = {
       application: fromFlatApplicationToApplicationManifest({
         flatApplication,
         defaultRoleUniversalIdentifier:
           findUniversalIdentifierById({
             flatEntityMaps: allFlatEntityMaps.flatRoleMaps,
-            id: flatApplication.defaultRoleId,
+            id: flatApplication.requestedRoleId,
           }) ?? PLACEHOLDER_DEFAULT_ROLE_UNIVERSAL_IDENTIFIER,
       }),
       objects,
       fields,
       indexes,
-      logicFunctions: [],
+      logicFunctions,
       frontComponents,
       permissionFlags,
       roles,
       skills,
       agents,
-      publicAssets: [],
+      publicAssets,
       views,
       viewFields,
       navigationMenuItems,
@@ -270,27 +339,34 @@ export class ApplicationManifestExportService {
         sourceType: flatApplication.sourceType,
       },
       manifest,
-      coverage: classifyApplicationFlatEntities({
-        flatApplication,
-        applicationAllFlatEntityMaps,
-        allFlatEntityMaps,
-        reconstructedCoverage: [
-          ...dataModelCoverage,
-          ...frontComponentsCoverage,
-          ...rolesCoverage,
-          ...viewsCoverage,
-          ...pageLayoutsCoverage,
-          ...navigationMenuItemsCoverage,
-          ...workflowsCoverage,
-          ...agentsCoverage,
-          ...skillsCoverage,
-          ...validationRulesCoverage,
-          ...relatedRecordPathsCoverage,
-        ],
-      }),
+      coverage: [
+        ...classifyApplicationFlatEntities({
+          flatApplication,
+          applicationAllFlatEntityMaps,
+          allFlatEntityMaps,
+          reconstructedCoverage: [
+            ...dataModelCoverage,
+            ...frontComponentsCoverage,
+            ...logicFunctionsCoverage,
+            ...rolesCoverage,
+            ...viewsCoverage,
+            ...pageLayoutsCoverage,
+            ...navigationMenuItemsCoverage,
+            ...workflowsCoverage,
+            ...agentsCoverage,
+            ...skillsCoverage,
+            ...validationRulesCoverage,
+            ...relatedRecordPathsCoverage,
+          ],
+        }),
+        ...publicAssetCoverage,
+      ],
       files: [
         ...(shouldIncludeDependencies ? dependencyFiles : []),
-        ...sourceFiles,
+        ...sourceFiles.filter(
+          (file) => !publicAssetFiles.some((asset) => asset.path === file.path),
+        ),
+        ...publicAssetFiles,
       ],
     };
   }

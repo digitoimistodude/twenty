@@ -8,6 +8,7 @@ import { findActiveFlatApplicationById } from 'src/engine/core-modules/applicati
 import { ApplicationRepeatedEventRecorderService } from 'src/engine/core-modules/event-logs/emit/application-repeated-event-recorder.service';
 import { InjectMessageQueue } from 'src/engine/core-modules/message-queue/decorators/message-queue.decorator';
 import { Process } from 'src/engine/core-modules/message-queue/decorators/process.decorator';
+import { type QueueJobToAdd } from 'src/engine/core-modules/message-queue/drivers/interfaces/message-queue-driver.interface';
 import { Processor } from 'src/engine/core-modules/message-queue/decorators/processor.decorator';
 import { MessageQueue } from 'src/engine/core-modules/message-queue/message-queue.constants';
 import { MessageQueueException } from 'src/engine/core-modules/message-queue/message-queue.exception';
@@ -25,8 +26,9 @@ import {
   LogicFunctionTriggerJob,
   LogicFunctionTriggerJobData,
 } from 'src/engine/core-modules/logic-function/logic-function-trigger/jobs/logic-function-trigger.job';
-import { RecordEventPermissionsService } from 'src/engine/permissions/record-event-permissions.service';
+import { RecordEventPermissionsReadService } from 'src/engine/permissions/record-event-permissions-read.service';
 import { WorkspaceCacheService } from 'src/engine/workspace-cache/services/workspace-cache.service';
+import { DatabaseEventTriggerConditionService } from 'src/engine/workspace-event-emitter/services/database-event-trigger-condition.service';
 import { WorkspaceEventBatch } from 'src/engine/workspace-event-emitter/types/workspace-event-batch.type';
 
 @Processor(MessageQueue.triggerQueue)
@@ -39,7 +41,8 @@ export class CallDatabaseEventTriggerJobsJob {
     private readonly workspaceCacheService: WorkspaceCacheService,
     private readonly applicationJobEnqueueThrottlerService: ApplicationJobEnqueueThrottlerService,
     private readonly applicationRepeatedEventRecorderService: ApplicationRepeatedEventRecorderService,
-    private readonly recordEventPermissionsService: RecordEventPermissionsService,
+    private readonly recordEventPermissionsReadService: RecordEventPermissionsReadService,
+    private readonly databaseEventTriggerConditionService: DatabaseEventTriggerConditionService,
   ) {}
 
   @Process(CallDatabaseEventTriggerJobsJob.name)
@@ -93,7 +96,7 @@ export class CallDatabaseEventTriggerJobsJob {
       }
 
       const readableEvents =
-        await this.recordEventPermissionsService.filterReadableEvents({
+        await this.recordEventPermissionsReadService.filterReadableEvents({
           authContext: {
             type: 'application',
             workspace: { id: workspaceEventBatch.workspaceId },
@@ -101,12 +104,23 @@ export class CallDatabaseEventTriggerJobsJob {
           },
           eventBatch: workspaceEventBatch,
         });
-      const logicFunctionPayloads = transformEventBatchToEventPayloads({
+      const logicFunctionPayloads = await transformEventBatchToEventPayloads({
         logicFunctions,
         workspaceEventBatch: {
           ...workspaceEventBatch,
           events: readableEvents,
         },
+        filterMatchingEvents: (trigger) =>
+          this.databaseEventTriggerConditionService.filterMatchingEvents({
+            ...trigger,
+            workspaceId: workspaceEventBatch.workspaceId,
+            objectMetadata: workspaceEventBatch.objectMetadata,
+            application,
+          }),
+        onConditionError: ({ logicFunctionId, errorMessage }) =>
+          this.logger.warn(
+            `Condition of logic function ${logicFunctionId} in workspace ${workspaceEventBatch.workspaceId} failed to evaluate: ${errorMessage}`,
+          ),
       });
 
       if (logicFunctionPayloads.length === 0) {
@@ -144,10 +158,25 @@ export class CallDatabaseEventTriggerJobsJob {
         logicFunctionPayloads,
       });
 
-      try {
-        await this.messageQueueService.bulkAdd<LogicFunctionTriggerJobData>(
-          LogicFunctionTriggerJob.name,
-          logicFunctionPayloads.map((logicFunctionPayload, index) => ({
+      // The queue takes one retry limit per call, so jobs are added per limit.
+      const logicFunctionTriggerJobsByRetryLimit = new Map<
+        number,
+        QueueJobToAdd<LogicFunctionTriggerJobData>[]
+      >();
+
+      for (const [
+        index,
+        logicFunctionPayload,
+      ] of logicFunctionPayloads.entries()) {
+        const retryLimit =
+          logicFunctions.find(
+            (logicFunction) =>
+              logicFunction.id === logicFunctionPayload.logicFunctionId,
+          )?.retryLimit ?? 3;
+
+        logicFunctionTriggerJobsByRetryLimit.set(retryLimit, [
+          ...(logicFunctionTriggerJobsByRetryLimit.get(retryLimit) ?? []),
+          {
             data: {
               ...logicFunctionPayload,
               applicationUniversalIdentifier: application.universalIdentifier,
@@ -155,13 +184,25 @@ export class CallDatabaseEventTriggerJobsJob {
             jobId: logicFunctionTriggerJobIds[index],
             workspaceId: workspaceEventBatch.workspaceId,
             applicationUniversalIdentifier: application.universalIdentifier,
-          })),
-          {
-            retryLimit: 3,
-            backoff: LOGIC_FUNCTION_QUEUE_RETRY_BACKOFF,
-            doNotCheckDuplicatesBasedOnPrefix: true,
           },
-        );
+        ]);
+      }
+
+      try {
+        for (const [
+          retryLimit,
+          logicFunctionTriggerJobs,
+        ] of logicFunctionTriggerJobsByRetryLimit) {
+          await this.messageQueueService.bulkAdd<LogicFunctionTriggerJobData>(
+            LogicFunctionTriggerJob.name,
+            logicFunctionTriggerJobs,
+            {
+              retryLimit,
+              backoff: LOGIC_FUNCTION_QUEUE_RETRY_BACKOFF,
+              doNotCheckDuplicatesBasedOnPrefix: true,
+            },
+          );
+        }
       } catch (error) {
         if (!(error instanceof MessageQueueException)) {
           throw error;

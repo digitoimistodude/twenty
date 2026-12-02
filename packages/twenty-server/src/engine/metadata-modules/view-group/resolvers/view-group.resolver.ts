@@ -30,18 +30,26 @@ export class ViewGroupResolver {
     viewId?: string,
   ): Promise<ViewGroupDTO[]> {
     if (viewId) {
-      return this.viewGroupService.findByViewId(workspace.id, viewId);
+      return this.viewGroupService.findByViewId({
+        workspaceId: workspace.id,
+        viewId,
+      });
     }
 
-    return this.viewGroupService.findByWorkspaceId(workspace.id);
+    return this.viewGroupService.findByWorkspaceId({
+      workspaceId: workspace.id,
+    });
   }
 
   @Query(() => ViewGroupDTO, { nullable: true })
   async getViewGroup(
     @Args('id', { type: () => String }) id: string,
     @AuthWorkspace() workspace: WorkspaceEntity,
-  ): Promise<ViewGroupDTO | null> {
-    return this.viewGroupService.findById(id, workspace.id);
+  ): Promise<ViewGroupDTO> {
+    return this.viewGroupService.findByIdOrThrow({
+      id,
+      workspaceId: workspace.id,
+    });
   }
 
   @Mutation(() => ViewGroupDTO)

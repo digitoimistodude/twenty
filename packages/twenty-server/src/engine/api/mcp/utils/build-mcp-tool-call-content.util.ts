@@ -1,7 +1,8 @@
+import { type CallToolResult } from '@modelcontextprotocol/server';
 import { isObject } from '@sniptt/guards';
 import { isDefined } from 'twenty-shared/utils';
 
-import { type McpToolCallContent } from 'src/engine/api/mcp/types/mcp-tool-call-result.type';
+type McpToolCallContent = CallToolResult['content'][number];
 
 type ImagePayload = { data: string; mimeType: string };
 

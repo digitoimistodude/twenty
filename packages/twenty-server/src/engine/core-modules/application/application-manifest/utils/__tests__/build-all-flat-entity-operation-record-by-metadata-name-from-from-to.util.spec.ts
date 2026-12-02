@@ -55,6 +55,7 @@ const ROLE_TARGET: FlatRoleTarget = {
   universalIdentifier: 'role-target-universal-identifier',
   roleId: 'role-id',
   roleUniversalIdentifier: 'role-universal-identifier',
+  isSystemSideEffect: false,
   userWorkspaceId: null,
   agentId: null,
   agentUniversalIdentifier: null,
@@ -122,15 +123,23 @@ const NAVIGATION_MENU_ITEM: FlatNavigationMenuItem = {
   name: 'App link',
   link: 'https://example.com',
   nativePageKey: null,
+  builtInSectionKey: null,
+  visibleItemLimit: null,
   icon: null,
   color: null,
-  folderId: null,
-  folderUniversalIdentifier: null,
+  parentId: null,
+  parentUniversalIdentifier: null,
   pageLayoutId: null,
   pageLayoutUniversalIdentifier: null,
   agentChatChannelId: null,
   agentChatChannelUniversalIdentifier: null,
+  workflowId: null,
+  workflowUniversalIdentifier: null,
+  agentId: null,
+  agentUniversalIdentifier: null,
   position: 0,
+  isActive: true,
+  overrides: null,
 };
 
 const WORKSPACE_CUSTOM_APPLICATION_UNIVERSAL_IDENTIFIER =
@@ -143,6 +152,8 @@ const AGENT: FlatAgent = {
   name: 'researcher',
   label: 'Researcher',
   icon: null,
+  avatarColor: null,
+  avatarShape: null,
   description: null,
   prompt: 'Research the company',
   modelId: 'auto',
@@ -151,7 +162,11 @@ const AGENT: FlatAgent = {
   triggers: [],
   isSystem: true,
   isActive: true,
+  isPrivate: false,
+  createdByUserWorkspaceId: null,
   overrides: null,
+  navigationMenuItemIds: [],
+  navigationMenuItemUniversalIdentifiers: [],
   deletedAt: null,
 };
 
@@ -281,6 +296,7 @@ describe('buildAllFlatEntityOperationRecordByMetadataNameFromFromTo', () => {
     const result = inferDeletionOf(
       withRoleTarget({
         ...ROLE_TARGET,
+        isSystemSideEffect: false,
         userWorkspaceId: 'a-member-user-workspace-id',
       }),
     );
@@ -428,6 +444,20 @@ describe('buildAllFlatEntityOperationRecordByMetadataNameFromFromTo', () => {
 
     expect(result.navigationMenuItem?.flatEntityToDelete).toBeUndefined();
   });
+
+  it.each([
+    ['workflow', { workflowId: 'a-workflow-id' }],
+    ['agent', { agentId: 'an-agent-id' }],
+  ])(
+    'does not delete a %s pinned navigation item the manifest cannot express',
+    (_, pinnedTarget) => {
+      const result = inferDeletionOf(
+        withNavigationMenuItem({ ...NAVIGATION_MENU_ITEM, ...pinnedTarget }),
+      );
+
+      expect(result.navigationMenuItem?.flatEntityToDelete).toBeUndefined();
+    },
+  );
 
   it('still deletes a workspace navigation item', () => {
     const result = inferDeletionOf(

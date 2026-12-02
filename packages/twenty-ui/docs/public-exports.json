@@ -231,6 +231,7 @@
       "IconArchive": "icon/components/TablerIcons",
       "IconArchiveOff": "icon/components/TablerIcons",
       "IconArrowBackUp": "icon/components/TablerIcons",
+      "IconArrowBackUpDouble": "icon/components/TablerIcons",
       "IconArrowBarToDown": "icon/components/TablerIcons",
       "IconArrowBarToDownDashed": "icon/components/TablerIcons",
       "IconArrowDown": "icon/components/TablerIcons",
@@ -308,6 +309,7 @@
       "IconChartPie": "icon/components/TablerIcons",
       "IconCheck": "icon/components/TablerIcons",
       "IconCheckbox": "icon/components/TablerIcons",
+      "IconChecks": "icon/components/TablerIcons",
       "IconChevronDown": "icon/components/TablerIcons",
       "IconChevronLeft": "icon/components/TablerIcons",
       "IconChevronRight": "icon/components/TablerIcons",
@@ -532,6 +534,7 @@
       "IconMessage": "icon/components/TablerIcons",
       "IconMessageCircle": "icon/components/TablerIcons",
       "IconMessageCirclePlus": "icon/components/TablerIcons",
+      "IconMessageHeart": "icon/components/TablerIcons",
       "IconMicrophone": "icon/components/TablerIcons",
       "IconMicrosoft": "icon/components/IconMicrosoft",
       "IconMicrosoftCalendar": "icon/components/IconMicrosoftCalendar",
@@ -606,6 +609,7 @@
       "IconRowInsertBottom": "icon/components/TablerIcons",
       "IconRowInsertTop": "icon/components/TablerIcons",
       "IconSearch": "icon/components/TablerIcons",
+      "IconSearchOff": "icon/components/TablerIcons",
       "IconSend": "icon/components/TablerIcons",
       "IconServer": "icon/components/TablerIcons",
       "IconServer2": "icon/components/TablerIcons",
@@ -1083,7 +1087,8 @@
       "TabsTabProps": "primitives/navigation/Tabs/types/TabsTabProps",
       "TabsTabSize": "primitives/navigation/Tabs/types/TabsTabSize",
       "TabsTabState": "primitives/navigation/Tabs/types/TabsTabState",
-      "TabsTabValue": "primitives/navigation/Tabs/types/TabsTabValue"
+      "TabsTabValue": "primitives/navigation/Tabs/types/TabsTabValue",
+      "TabsVariant": "primitives/navigation/Tabs/types/TabsVariant"
     }
   },
   "primitives/surfaces": {

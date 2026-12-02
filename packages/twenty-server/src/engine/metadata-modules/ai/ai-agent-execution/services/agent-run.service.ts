@@ -32,7 +32,7 @@ import { AgentActorContextService } from 'src/engine/metadata-modules/ai/ai-agen
 import { AgentRunCallerContextService } from 'src/engine/metadata-modules/ai/ai-agent-execution/services/agent-run-caller-context.service';
 import { AgentRunCallerHandlerRegistryService } from 'src/engine/metadata-modules/ai/ai-agent-execution/services/agent-run-caller-handler-registry.service';
 import { assertAgentResponseFormatHasOutputFieldsOrThrow } from 'src/engine/metadata-modules/ai/ai-agent-execution/utils/assert-agent-response-format-has-output-fields-or-throw.util';
-import { RUN_AGENT_MAX_WAIT_MS } from 'src/engine/metadata-modules/ai/ai-agent-execution/constants/run-agent-max-wait-ms.const';
+import { RUN_AGENT_MAX_WAIT_MS } from 'src/engine/metadata-modules/ai/ai-agent-execution/constants/run-agent-max-wait-ms.constant';
 import { AgentRunSettlementService } from 'src/engine/metadata-modules/ai/ai-agent-execution/services/agent-run-settlement.service';
 import { AgentRunSuspensionService } from 'src/engine/metadata-modules/ai/ai-agent-execution/services/agent-run-suspension.service';
 import { AgentRunnerService } from 'src/engine/metadata-modules/ai/ai-agent-execution/services/agent-runner.service';
@@ -221,10 +221,10 @@ export class AgentRunService implements AgentRunCallerHandler, OnModuleInit {
       callerApplication,
     });
 
-    const memberUserWorkspaceId = isUserAuthContext(
+    const memberWorkspaceMemberId = isUserAuthContext(
       executionContext.authContext,
     )
-      ? executionContext.authContext.userWorkspaceId
+      ? executionContext.authContext.workspaceMemberId
       : null;
 
     const isContinuingConversation = isDefined(thread);
@@ -283,7 +283,7 @@ export class AgentRunService implements AgentRunCallerHandler, OnModuleInit {
       turnId: runId,
       prompt: {
         messages,
-        senderUserWorkspaceId: memberUserWorkspaceId,
+        senderWorkspaceMemberId: memberWorkspaceMemberId,
         senderApplicationId: callerApplication?.id ?? null,
       },
     });

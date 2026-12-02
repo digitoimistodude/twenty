@@ -32,18 +32,26 @@ export class ViewSortResolver {
     viewId?: string,
   ): Promise<ViewSortDTO[]> {
     if (viewId) {
-      return this.viewSortService.findByViewId(workspace.id, viewId);
+      return this.viewSortService.findByViewId({
+        workspaceId: workspace.id,
+        viewId,
+      });
     }
 
-    return this.viewSortService.findByWorkspaceId(workspace.id);
+    return this.viewSortService.findByWorkspaceId({
+      workspaceId: workspace.id,
+    });
   }
 
   @Query(() => ViewSortDTO, { nullable: true })
   async getViewSort(
     @Args('id', { type: () => String }) id: string,
     @AuthWorkspace() { id: workspaceId }: WorkspaceEntity,
-  ): Promise<ViewSortDTO | null> {
-    return this.viewSortService.findById(id, workspaceId);
+  ): Promise<ViewSortDTO> {
+    return this.viewSortService.findByIdOrThrow({
+      id,
+      workspaceId,
+    });
   }
 
   @Mutation(() => ViewSortDTO)

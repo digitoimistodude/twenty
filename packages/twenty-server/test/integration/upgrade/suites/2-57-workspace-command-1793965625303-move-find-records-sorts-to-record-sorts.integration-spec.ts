@@ -3,8 +3,6 @@ import {
   createCoreWorkflow,
   createCoreWorkflowVersionStep,
   deleteCoreWorkflows,
-  deleteLegacyWorkspaceWorkflowRecords,
-  linkCoreWorkflowToLegacyWorkspaceIds,
   runCoreWorkflowVersion,
   updateCoreWorkflowVersionTrigger,
 } from 'test/integration/graphql/suites/workflow/utils/core-workflow.util';
@@ -37,7 +35,6 @@ type FindRecordsStep = {
 
 type SortedWorkflow = {
   coreWorkflowVersionId: string;
-  workspaceWorkflowVersionId: string;
   step: FindRecordsStep;
 };
 
@@ -60,7 +57,6 @@ describe('2-57 workspace command - move find records sorts to record sorts (inte
   let companyNameFieldId: string;
   let apiSortedWorkflow: SortedWorkflow;
   const coreWorkflowIds: string[] = [];
-  const workspaceWorkflowIds: string[] = [];
   const companyIds: string[] = [];
 
   const runCommand = (options: { dryRun?: boolean } = {}) =>
@@ -136,22 +132,12 @@ describe('2-57 workspace command - move find records sorts to record sorts (inte
       ],
     );
 
-    const {
-      workspaceWorkflowId,
-      workspaceWorkflowVersionIds: [workspaceWorkflowVersionId],
-    } = await linkCoreWorkflowToLegacyWorkspaceIds({
-      coreWorkflowId,
-      withWorkspaceRecords: true,
-    });
-
-    workspaceWorkflowIds.push(workspaceWorkflowId);
-
     const [step] = await readSteps({
       schema: 'core',
       workflowVersionId: coreWorkflowVersionId,
     });
 
-    return { coreWorkflowVersionId, workspaceWorkflowVersionId, step };
+    return { coreWorkflowVersionId, step };
   };
 
   beforeAll(async () => {
@@ -180,10 +166,6 @@ describe('2-57 workspace command - move find records sorts to record sorts (inte
     );
     await deleteCoreWorkflows({ coreWorkflowIds });
 
-    for (const workspaceWorkflowId of workspaceWorkflowIds) {
-      await deleteLegacyWorkspaceWorkflowRecords({ workspaceWorkflowId });
-    }
-
     for (const companyId of companyIds) {
       await makeGraphqlApiRequest(
         destroyOneOperationFactory({
@@ -198,8 +180,7 @@ describe('2-57 workspace command - move find records sorts to record sorts (inte
   it('changes nothing in a dry run', async () => {
     await runCommand({ dryRun: true });
 
-    const { coreWorkflowVersionId, workspaceWorkflowVersionId, step } =
-      apiSortedWorkflow;
+    const { coreWorkflowVersionId, step } = apiSortedWorkflow;
 
     expect(
       await readSteps({
@@ -207,15 +188,9 @@ describe('2-57 workspace command - move find records sorts to record sorts (inte
         workflowVersionId: coreWorkflowVersionId,
       }),
     ).toEqual([step]);
-    expect(
-      await readSteps({
-        schema: SCHEMA,
-        workflowVersionId: workspaceWorkflowVersionId,
-      }),
-    ).toEqual([step]);
   });
 
-  it('converts a sort written through the API into record sorts, the same in core and the workspace', async () => {
+  it('converts a sort written through the API into record sorts', async () => {
     await runCommand();
 
     const [coreStep] = await readSteps({
@@ -226,12 +201,6 @@ describe('2-57 workspace command - move find records sorts to record sorts (inte
     expect(coreStep.settings.input.orderBy).toEqual({
       recordSorts: [{ fieldMetadataId: companyNameFieldId, direction: 'DESC' }],
     });
-    expect(
-      await readSteps({
-        schema: SCHEMA,
-        workflowVersionId: apiSortedWorkflow.workspaceWorkflowVersionId,
-      }),
-    ).toEqual([coreStep]);
   });
 
   it('runs the converted sort', async () => {
@@ -281,7 +250,7 @@ describe('2-57 workspace command - move find records sorts to record sorts (inte
     const legacySteps = JSON.stringify([apiSortedWorkflow.step]);
 
     await global.testDataSource.query(
-      `UPDATE ${SCHEMA}."workflowRun" SET status = 'NOT_STARTED', state = jsonb_set(state, '{flow,steps}', $2::jsonb) WHERE id = $1`,
+      `UPDATE ${SCHEMA}."workflowRun" SET status = 'ENQUEUED', state = jsonb_set(state, '{flow,steps}', $2::jsonb) WHERE id = $1`,
       [pendingRunId, legacySteps],
     );
     await global.testDataSource.query(

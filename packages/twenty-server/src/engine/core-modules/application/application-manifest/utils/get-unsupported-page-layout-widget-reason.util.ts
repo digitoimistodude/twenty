@@ -199,6 +199,10 @@ export const getUnsupportedPageLayoutWidgetReason = ({
     return 'page layout widget of the VIEW type, which the sync does not support yet';
   }
 
+  if (!isDefined(flatPageLayoutWidget.universalConfiguration)) {
+    return 'page layout widget without a configuration';
+  }
+
   if (!isDefined(flatPageLayoutWidget.position)) {
     return 'page layout widget without a position';
   }
@@ -211,6 +215,10 @@ export const getUnsupportedPageLayoutWidgetReason = ({
 
   if (isDefined(flatPageLayoutWidget.conditionalAvailabilityExpression)) {
     return 'page layout widget with a conditional availability expression';
+  }
+
+  if (isDefined(flatPageLayoutWidget.conditionalAvailability)) {
+    return 'page layout widget with a conditional availability tree';
   }
 
   const unresolvableObjectReason = getUnresolvableReferenceReason({

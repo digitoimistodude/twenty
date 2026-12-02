@@ -28,6 +28,7 @@ const PERSISTED_OUTPUT_SCHEMA_TYPES = [
   'CODE',
   'HTTP_REQUEST',
   'LOGIC_FUNCTION',
+  'MCP_TOOL',
   'WEBHOOK',
   'ITERATOR',
 ];
@@ -266,12 +267,6 @@ export const computeStepOutputSchema = ({
           isLeaf: true,
           type: FieldMetadataType.TEXT,
           label: t`Action`,
-          value: '',
-        },
-        feedback: {
-          isLeaf: true,
-          type: FieldMetadataType.TEXT,
-          label: t`Feedback`,
           value: '',
         },
         error: {

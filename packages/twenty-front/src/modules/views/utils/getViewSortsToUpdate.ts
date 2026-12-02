@@ -1,30 +1,32 @@
-import { areViewSortsEqual } from '@/views/utils/areViewSortsEqual';
-import { isDefined } from 'twenty-shared/utils';
 import { type ViewSort } from '@/views/types/ViewSort';
-import { findCorrespondingViewSort } from '@/views/utils/findCorrespondingViewSort';
+import { areViewSortsEqual } from '@/views/utils/areViewSortsEqual';
+import { isViewSortOnSameField } from '@/views/utils/isViewSortOnSameField';
+import { isDefined } from 'twenty-shared/utils';
+import { compareStrictlyExceptForNullAndUndefined } from '~/utils/compareStrictlyExceptForNullAndUndefined';
 
+// A sort removed and added back comes back under a new id: it updates the saved sort on its field
 export const getViewSortsToUpdate = (
   currentViewSorts: ViewSort[],
   newViewSorts: ViewSort[],
-) => {
-  return newViewSorts
-    .map((newViewSort) => {
-      const correspondingViewSort = findCorrespondingViewSort(
-        currentViewSorts,
-        newViewSort,
+): ViewSort[] =>
+  newViewSorts.flatMap((newViewSort) => {
+    const correspondingViewSort =
+      currentViewSorts.find((currentViewSort) =>
+        compareStrictlyExceptForNullAndUndefined(
+          currentViewSort.id,
+          newViewSort.id,
+        ),
+      ) ??
+      currentViewSorts.find((currentViewSort) =>
+        isViewSortOnSameField(currentViewSort, newViewSort),
       );
 
-      if (!isDefined(correspondingViewSort)) {
-        return undefined;
-      }
+    if (
+      !isDefined(correspondingViewSort) ||
+      areViewSortsEqual(newViewSort, correspondingViewSort)
+    ) {
+      return [];
+    }
 
-      if (areViewSortsEqual(newViewSort, correspondingViewSort)) {
-        return undefined;
-      }
-
-      // Keep the persisted row rather than replacing it, so changing a
-      // direction does not move the sort to the end of the precedence order.
-      return { ...newViewSort, id: correspondingViewSort.id };
-    })
-    .filter(isDefined);
-};
+    return [{ ...newViewSort, id: correspondingViewSort.id }];
+  });

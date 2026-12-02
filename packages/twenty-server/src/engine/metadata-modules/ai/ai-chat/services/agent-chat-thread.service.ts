@@ -1,10 +1,10 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Inject, Injectable, Logger } from '@nestjs/common';
 
 import { AgentChatThreadConversationType } from 'twenty-shared/ai';
 import { isDefined, isNonEmptyArray } from 'twenty-shared/utils';
 import { In, IsNull, Not } from 'typeorm';
 
-import { DatabaseEventAction } from 'src/engine/api/graphql/graphql-query-runner/enums/database-event-action';
+import { DatabaseEventAction } from 'src/engine/workspace-event-emitter/enums/database-event-action';
 import { isUserAuthContext } from 'src/engine/core-modules/auth/guards/is-user-auth-context.guard';
 import { type WorkspaceAuthContext } from 'src/engine/core-modules/auth/types/workspace-auth-context.type';
 import { AGENT_CHAT_THREAD_ACTIVITY_COLUMNS } from 'src/engine/metadata-modules/ai/ai-chat/constants/agent-chat-thread-activity-columns.constant';
@@ -22,7 +22,7 @@ import { type AgentChatThreadAccessArgs } from 'src/engine/metadata-modules/ai/a
 import { type AgentChatThreadActivity } from 'src/engine/metadata-modules/ai/ai-chat/types/agent-chat-thread-activity.type';
 import { type AgentInboxCallerAuthContext } from 'src/engine/metadata-modules/ai/ai-chat/types/agent-inbox-caller-auth-context.type';
 import { buildAgentChatThreadActivitySetClause } from 'src/engine/metadata-modules/ai/ai-chat/utils/build-agent-chat-thread-activity-set-clause.util';
-import { isUniqueViolationError } from 'src/engine/metadata-modules/ai/ai-chat/utils/is-unique-violation-error.util';
+import { isUniqueViolationError } from 'src/engine/workspace-query-executor/utils/is-unique-violation-error.util';
 import { buildSystemAuthContext } from 'src/engine/twenty-orm/utils/build-system-auth-context.util';
 import { WorkspaceOrmManager } from 'src/engine/twenty-orm/workspace-orm.manager';
 import { AgentChatChannelEntity } from 'src/engine/metadata-modules/agent-chat-channel/entities/agent-chat-channel.entity';
@@ -34,6 +34,7 @@ import { throwAgentChatThreadNotFound } from 'src/engine/metadata-modules/ai/ai-
 import { AgentHistoryRepository } from 'src/engine/metadata-modules/ai/ai-history/repositories/agent-history-repository';
 import { type AgentHistoryStorageContext } from 'src/engine/metadata-modules/ai/ai-history/services/agent-history-workspace-storage.service';
 import { InjectAgentHistoryRepository } from 'src/engine/metadata-modules/ai/ai-history/repositories/inject-agent-history-repository.decorator';
+import { InboxObjectNamesResolverService } from 'src/engine/metadata-modules/ai/ai-history/services/inbox-object-names-resolver.service';
 import { AgentChatThreadWorkspaceEntity } from 'src/engine/metadata-modules/ai/ai-history/standard-objects/agent-chat-thread.workspace-entity';
 import {
   AiException,
@@ -56,6 +57,11 @@ export class AgentChatThreadService {
     private readonly workspaceOrmManager: WorkspaceOrmManager,
     @InjectWorkspaceScopedRepository(AgentChatChannelEntity)
     private readonly channelRepository: WorkspaceScopedRepository<AgentChatChannelEntity>,
+    @Inject(InboxObjectNamesResolverService)
+    private readonly inboxObjectNamesResolverService: Pick<
+      InboxObjectNamesResolverService,
+      'resolve'
+    >,
   ) {}
 
   async createThread(
@@ -509,7 +515,10 @@ export class AgentChatThreadService {
     const writeAssignment = async ({
       manager,
       table,
-    }: AgentHistoryStorageContext): Promise<void> => {
+    }: Pick<
+      AgentHistoryStorageContext,
+      'manager' | 'table'
+    >): Promise<void> => {
       const assignedThreadIds = await manager.query<{ id: string }[]>(
         `WITH assigned_thread AS (
            UPDATE ${table('agentChatThread')}
@@ -586,6 +595,9 @@ export class AgentChatThreadService {
       return;
     }
 
+    const { agentChatThread: threadObjectName } =
+      await this.inboxObjectNamesResolverService.resolve(workspaceId);
+
     // Owner re-checked in the UPDATE: removing a member clears it on their channel chats
     const movedThreadIds =
       await this.workspaceOrmManager.executeTransactionInWorkspaceContext(
@@ -601,7 +613,7 @@ export class AgentChatThreadService {
 
           const threadRepository =
             transactionScope.getRepositoryWithoutPermissionChecks<AgentChatThreadWorkspaceEntity>(
-              'agentChatThread',
+              threadObjectName,
               { shouldSkipEventEmission: true },
             );
           const currentThread = await threadRepository.findOne({
@@ -666,6 +678,30 @@ export class AgentChatThreadService {
       workspaceId,
       threadBefore: thread,
     });
+  }
+
+  async moveOwnThreadToChannel({
+    thread,
+    channelId,
+    ...args
+  }: AgentChatThreadAccessArgs & {
+    thread: AgentChatThreadWorkspaceEntity;
+    channelId: string | null;
+  }): Promise<AgentChatThreadWorkspaceEntity> {
+    if (
+      thread.workspaceMemberId !== args.workspaceMemberId ||
+      (thread.channelId ?? null) === channelId
+    ) {
+      return thread;
+    }
+
+    await this.moveToChannel({
+      threadId: args.threadId,
+      channelId,
+      authContext: await this.sharingService.getAuthContextOrThrow(args),
+    });
+
+    return this.getWritableThread(args);
   }
 
   // Activity no member wrote, such as an agent turn or an application's

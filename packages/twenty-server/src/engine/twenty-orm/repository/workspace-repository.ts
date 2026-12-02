@@ -5,7 +5,11 @@ import {
   type ObjectRecord,
   type ObjectRecordsOperationType,
 } from 'twenty-shared/types';
-import { isNonEmptyArray, isDefined } from 'twenty-shared/utils';
+import {
+  isDefined,
+  isNonEmptyArray,
+  listValidationRuleFieldNodes,
+} from 'twenty-shared/utils';
 import {
   DeleteResult,
   In,
@@ -14,10 +18,11 @@ import {
   UpdateResult,
 } from 'typeorm';
 
-import { DatabaseEventAction } from 'src/engine/api/graphql/graphql-query-runner/enums/database-event-action';
+import { DatabaseEventAction } from 'src/engine/workspace-event-emitter/enums/database-event-action';
 import { type WorkspaceAuthContext } from 'src/engine/core-modules/auth/types/workspace-auth-context.type';
 import { isRecordStockTrackedObject } from 'src/engine/core-modules/usage-limit/utils/is-record-stock-tracked-object.util';
 import { type FlatObjectMetadata } from 'src/engine/metadata-modules/flat-object-metadata/types/flat-object-metadata.type';
+import { type RelatedRecords } from 'src/engine/permissions/types/related-records.type';
 import {
   PermissionsException,
   PermissionsExceptionCode,
@@ -26,7 +31,7 @@ import {
 import uniqBy from 'lodash.uniqby';
 import { FilesFieldSync } from 'src/engine/twenty-orm/field-operations/files-field-sync/files-field-sync';
 import { type WorkspaceInternalContext } from 'src/engine/twenty-orm/interfaces/workspace-internal-context.interface';
-import { type SqlCondition } from 'src/engine/permissions/types/sql-condition.type';
+import { type SQLCondition } from 'src/engine/permissions/types/sql-condition.type';
 import { type RecordPermissionTransactionScope } from 'src/engine/permissions/types/record-permission-transaction-scope.type';
 import { NO_RECORD_READ_RESTRICTIONS } from 'src/engine/permissions/constants/no-record-read-restrictions.constant';
 import { type RecordReadRestrictions } from 'src/engine/permissions/types/record-read-restrictions.type';
@@ -50,6 +55,7 @@ import {
   buildInsertStatement,
   type InsertRowValue,
 } from 'src/engine/twenty-orm/sql/utils/build-insert-statement.util';
+import { type ComputedTableSourcePermissions } from 'src/engine/twenty-orm/sql/utils/build-computed-table-source.util';
 import { type MutationKind } from 'src/engine/twenty-orm/sql/utils/build-mutation-statement.util';
 import { RelationType } from 'src/engine/metadata-modules/field-metadata/interfaces/relation-type.interface';
 import {
@@ -78,13 +84,15 @@ import {
   partitionEntitiesForSave,
 } from 'src/engine/twenty-orm/repository/utils/resolve-save-and-upsert.util';
 import {
-  getUpdateEventColumnsToReturn,
+  getMutationEventColumnsToReturn,
   mergeReturnedUpdateTimestamps,
 } from 'src/engine/twenty-orm/repository/utils/update-event-records.util';
 import { WorkspaceSelectQueryBuilder } from 'src/engine/twenty-orm/query-builder/workspace-select-query-builder';
 import { compileTwentyOrmStatement } from 'src/engine/twenty-orm/utils/compile-twenty-orm-statement.util';
 import { escapeIdentifier } from 'src/engine/workspace-manager/workspace-migration/utils/remove-sql-injection.util';
+import { renderReadableCondition } from 'src/engine/twenty-orm/sql/utils/render-readable-condition.util';
 import { serializeJsonbWriteValue } from 'src/engine/twenty-orm/sql/utils/serialize-jsonb-write-value.util';
+import { COMPUTED_COLUMN_RECORD_ALIAS } from 'src/engine/twenty-orm/table-shape/constants/computed-column-record-alias.constant';
 import {
   type WorkspaceRelationShape,
   type WorkspaceTableShape,
@@ -111,7 +119,13 @@ const OPERATION_TYPE_BY_MUTATION_KIND: Record<
   update: 'update',
 };
 
-type ValidateWrittenRecords = (writtenRecords: ObjectRecord[]) => Promise<void>;
+type WrittenRecordsValidator = {
+  shouldReadRecordsBeforeWrite: boolean;
+  validate: (args: {
+    writtenRecords: ObjectRecord[];
+    recordsBeforeWrite: ObjectRecord[];
+  }) => Promise<void>;
+};
 
 type WorkspaceRepositoryOptions<TEntity extends ObjectLiteral> = {
   tableShape: WorkspaceTableShape;
@@ -725,7 +739,7 @@ export class WorkspaceRepository<TEntity extends ObjectLiteral = ObjectRecord> {
   }: {
     write: (
       repository: WorkspaceRepository<TEntity>,
-      validateWrittenRecords?: ValidateWrittenRecords,
+      writtenRecordsValidator?: WrittenRecordsValidator,
     ) => Promise<TResult>;
     inputRecordIds?: (string | undefined)[];
   }): Promise<TResult> {
@@ -736,27 +750,32 @@ export class WorkspaceRepository<TEntity extends ObjectLiteral = ObjectRecord> {
     });
 
     if (validationRules.length === 0) {
-      return (await this.options.internalContext.recordPermissions.isRecomputingRecordAccessGroupIdsOnWrite(
-        {
-          featureFlagsMap: this.options.internalContext.featureFlagsMap,
-          workspaceId: this.options.internalContext.workspaceId,
-          objectMetadataId: this.options.flatObjectMetadata.id,
-        },
+      return (await this.options.internalContext.recordAccessGroupWrite.isWriteTransactionRequired(
+        this.buildRecordAccessGroupWriteTarget(),
       ))
         ? this.runAtomically((repository) => write(repository))
         : write(this);
     }
 
-    return this.runAtomically((repository) =>
-      write(repository, (writtenRecords) =>
-        validateRecordsAgainstValidationRulesOrThrow({
-          repository,
-          tableShape: this.options.tableShape,
-          validationRules,
-          writtenRecords,
-          inputRecordIds,
-        }),
+    const shouldReadRecordsBeforeWrite = validationRules.some(({ tree }) =>
+      listValidationRuleFieldNodes({ tree }).some(
+        ({ isPreviousValue }) => isPreviousValue,
       ),
+    );
+
+    return this.runAtomically((repository) =>
+      write(repository, {
+        shouldReadRecordsBeforeWrite,
+        validate: ({ writtenRecords, recordsBeforeWrite }) =>
+          validateRecordsAgainstValidationRulesOrThrow({
+            repository,
+            tableShape: this.options.tableShape,
+            validationRules,
+            writtenRecords,
+            recordsBeforeWrite,
+            inputRecordIds,
+          }),
+      }),
     );
   }
 
@@ -966,8 +985,8 @@ export class WorkspaceRepository<TEntity extends ObjectLiteral = ObjectRecord> {
   }> {
     return this.runWithValidationRules({
       inputRecordIds: args.records.map((record) => record.id),
-      write: (repository, validateWrittenRecords) =>
-        repository.performInsert({ ...args, validateWrittenRecords }),
+      write: (repository, writtenRecordsValidator) =>
+        repository.performInsert({ ...args, writtenRecordsValidator }),
     });
   }
 
@@ -975,12 +994,12 @@ export class WorkspaceRepository<TEntity extends ObjectLiteral = ObjectRecord> {
     records,
     columnsToReturn,
     onConflictDoNothing,
-    validateWrittenRecords,
+    writtenRecordsValidator,
   }: {
     records: Partial<ObjectRecord>[];
     columnsToReturn: string[];
     onConflictDoNothing?: boolean;
-    validateWrittenRecords?: ValidateWrittenRecords;
+    writtenRecordsValidator?: WrittenRecordsValidator;
   }): Promise<{
     identifiers: { id: string }[];
     generatedMaps: ObjectRecord[];
@@ -1026,6 +1045,7 @@ export class WorkspaceRepository<TEntity extends ObjectLiteral = ObjectRecord> {
           principals: this.resolvePermissionsPrincipalsOrThrow(),
           objectMetadataId: this.options.flatObjectMetadata.id,
           records: this.formatResult<ObjectRecord[]>(formattedRecords),
+          transactionScope: this.buildRecordPermissionTransactionScope(),
         },
       );
     }
@@ -1042,7 +1062,10 @@ export class WorkspaceRepository<TEntity extends ObjectLiteral = ObjectRecord> {
 
     const rawRows = await this.executeRaw<ObjectRecord>(sql, parameters);
 
-    await validateWrittenRecords?.(rawRows);
+    await writtenRecordsValidator?.validate({
+      writtenRecords: rawRows,
+      recordsBeforeWrite: [],
+    });
 
     await this.acquireRecordStock(rawRows.length);
 
@@ -1053,7 +1076,11 @@ export class WorkspaceRepository<TEntity extends ObjectLiteral = ObjectRecord> {
     const generatedMaps = this.formatResult<ObjectRecord[]>(rawRows);
     const insertedIds = rawRows.map((row) => row.id).filter(isNonEmptyString);
 
-    await this.recomputeRecordAccessGroupIdsOfRecords(insertedIds);
+    await this.recomputeRecordAccessGroupIdsAfterWrite({
+      writtenRecordIds: insertedIds,
+      isRecomputingWrittenRecords: true,
+      recordsBefore: [],
+    });
 
     await this.emitCreateEvents(insertedIds);
 
@@ -1074,19 +1101,19 @@ export class WorkspaceRepository<TEntity extends ObjectLiteral = ObjectRecord> {
   }> {
     return this.runWithValidationRules({
       inputRecordIds: args.inputs.map((input) => input.id),
-      write: (repository, validateWrittenRecords) =>
-        repository.performBatchUpdate({ ...args, validateWrittenRecords }),
+      write: (repository, writtenRecordsValidator) =>
+        repository.performBatchUpdate({ ...args, writtenRecordsValidator }),
     });
   }
 
   private async performBatchUpdate({
     inputs,
     columnsToReturn,
-    validateWrittenRecords,
+    writtenRecordsValidator,
   }: {
     inputs: { id: string; data: Partial<ObjectRecord> }[];
     columnsToReturn: string[];
-    validateWrittenRecords?: ValidateWrittenRecords;
+    writtenRecordsValidator?: WrittenRecordsValidator;
   }): Promise<{
     identifiers: { id: string }[];
     generatedMaps: ObjectRecord[];
@@ -1107,18 +1134,27 @@ export class WorkspaceRepository<TEntity extends ObjectLiteral = ObjectRecord> {
     const recordsBefore: ObjectRecord[] = [];
     const recordsAfter: ObjectRecord[] = [];
     const generatedMaps: ObjectRecord[] = [];
-    const updateEventColumnsToReturn = getUpdateEventColumnsToReturn(
+    const updateEventColumnsToReturn = getMutationEventColumnsToReturn({
+      kind: 'update',
       columnsToReturn,
-      this.options.tableShape,
-    );
+      tableShape: this.options.tableShape,
+    });
 
     const rawBeforeByInputIndex: ObjectRecord[][] = [];
     const existingRecordsMapById: Record<string, ObjectRecord> = {};
 
     for (const input of writableInputs) {
-      const rawBefore = await this.buildIdsEventSnapshotQueryBuilder([
+      const recordBeforeQueryBuilder = this.buildIdsEventSnapshotQueryBuilder([
         input.id,
-      ]).getMany<ObjectRecord>({ noFormatting: true });
+      ]);
+
+      if (writtenRecordsValidator?.shouldReadRecordsBeforeWrite) {
+        recordBeforeQueryBuilder.forUpdate();
+      }
+
+      const rawBefore = await recordBeforeQueryBuilder.getMany<ObjectRecord>({
+        noFormatting: true,
+      });
 
       rawBeforeByInputIndex.push(rawBefore);
 
@@ -1232,11 +1268,19 @@ export class WorkspaceRepository<TEntity extends ObjectLiteral = ObjectRecord> {
       );
     }
 
-    await validateWrittenRecords?.(generatedMaps);
+    await writtenRecordsValidator?.validate({
+      writtenRecords: generatedMaps,
+      recordsBeforeWrite: Object.values(existingRecordsMapById),
+    });
 
-    await this.recomputeRecordAccessGroupIdsOfRecords(
-      generatedMaps.map((record) => record.id).filter(isNonEmptyString),
-    );
+    await this.recomputeRecordAccessGroupIdsAfterWrite({
+      writtenRecordIds: generatedMaps
+        .map((record) => record.id)
+        .filter(isNonEmptyString),
+      isRecomputingWrittenRecords: true,
+      recordsBefore,
+      updatedColumnNames: distinctUpdatedColumns.flat(),
+    });
 
     if (isDefined(filesFieldFileIds)) {
       await this.filesFieldSync.updateFileEntityRecords(filesFieldFileIds);
@@ -1356,7 +1400,7 @@ export class WorkspaceRepository<TEntity extends ObjectLiteral = ObjectRecord> {
       insertedIds,
     ).getMany<ObjectRecord>({ noFormatting: true });
 
-    const formattedAfter = this.formatResult<ObjectRecord[]>(recordsAfter);
+    const formattedAfter = this.formatEventRecords(recordsAfter);
 
     for (const action of [
       DatabaseEventAction.CREATED,
@@ -1425,7 +1469,7 @@ export class WorkspaceRepository<TEntity extends ObjectLiteral = ObjectRecord> {
       tableShapeByObjectMetadataId: this.options.tableShapeByObjectMetadataId,
       onBeforeExecute: () => undefined,
       formatResult: (records) => this.formatResult(records),
-    });
+    }).withStoredColumnsOnly();
   }
 
   private buildIdsEventSnapshotQueryBuilder(
@@ -1469,20 +1513,139 @@ export class WorkspaceRepository<TEntity extends ObjectLiteral = ObjectRecord> {
     kind: MutationKind;
     columnsToReturn: string[];
     data?: Partial<ObjectRecord>;
+    shouldWriteAtLeastOneRecord?: boolean;
+  }): Promise<ObjectRecord[]> {
+    const writtenRecords = await this.runMutationOnStoredColumns(args);
+
+    if (args.kind === 'delete') {
+      return writtenRecords;
+    }
+
+    return this.readComputedColumns({
+      records: writtenRecords,
+      columnNames: args.columnsToReturn,
+    });
+  }
+
+  private getComputedColumnNames(columnNames: string[]): string[] {
+    return (this.options.tableShape.computedColumnShapes ?? [])
+      .map(({ columnName }) => columnName)
+      .filter((columnName) => columnNames.includes(columnName));
+  }
+
+  // RETURNING only sees stored columns, so computed ones are read back from the written records
+  private async readComputedColumns({
+    records,
+    columnNames,
+  }: {
+    records: ObjectRecord[];
+    columnNames: string[];
+  }): Promise<ObjectRecord[]> {
+    const computedColumnNames = this.getComputedColumnNames(columnNames);
+
+    if (computedColumnNames.length === 0 || records.length === 0) {
+      return records;
+    }
+
+    const computedFieldNames = computedColumnNames.map(
+      (columnName) =>
+        this.options.tableShape.columnShapeByColumnName[columnName].fieldName,
+    );
+    const computedRecords = await applyFindOptionsToQueryBuilder(
+      this.createQueryBuilder(),
+      {
+        select: Object.fromEntries(
+          ['id', ...computedColumnNames].map((columnName) => [
+            columnName,
+            true,
+          ]),
+        ),
+        where: { id: In(records.map(({ id }) => id)) },
+        withDeleted: true,
+      },
+    ).getMany<ObjectRecord>();
+    const computedRecordById = new Map(
+      computedRecords.map((computedRecord) => [
+        computedRecord.id,
+        computedRecord,
+      ]),
+    );
+
+    return records.map((record) => {
+      const computedRecord = computedRecordById.get(record.id);
+
+      if (!isDefined(computedRecord)) {
+        return record;
+      }
+
+      const computedValues = Object.fromEntries(
+        computedFieldNames.map((fieldName) => [
+          fieldName,
+          computedRecord[fieldName],
+        ]),
+      );
+
+      return { ...record, ...computedValues };
+    });
+  }
+
+  private async runMutationOnStoredColumns({
+    shouldWriteAtLeastOneRecord = false,
+    ...args
+  }: {
+    selectQueryBuilder: WorkspaceSelectQueryBuilder;
+    rowLevelPermissionsApplied: boolean;
+    kind: MutationKind;
+    columnsToReturn: string[];
+    data?: Partial<ObjectRecord>;
+    shouldWriteAtLeastOneRecord?: boolean;
+  }): Promise<ObjectRecord[]> {
+    if (!shouldWriteAtLeastOneRecord) {
+      return this.runMutationOnFilter(args);
+    }
+
+    const readQueryBuilder = args.selectQueryBuilder.clone();
+    const writtenRecords = await this.runMutationOnFilter(args);
+
+    if (writtenRecords.length > 0) {
+      return writtenRecords;
+    }
+
+    const alias = readQueryBuilder.alias;
+    const readableRecord = await readQueryBuilder
+      .select(`${alias}.id`, 'id')
+      .getRawOne();
+
+    if (isDefined(readableRecord)) {
+      throw new PermissionsException(
+        PermissionsExceptionMessage.RECORD_NOT_EDITABLE,
+        PermissionsExceptionCode.RECORD_NOT_EDITABLE,
+      );
+    }
+
+    return writtenRecords;
+  }
+
+  private async runMutationOnFilter(args: {
+    selectQueryBuilder: WorkspaceSelectQueryBuilder;
+    rowLevelPermissionsApplied: boolean;
+    kind: MutationKind;
+    columnsToReturn: string[];
+    data?: Partial<ObjectRecord>;
   }): Promise<ObjectRecord[]> {
     if (args.kind !== 'update') {
       return this.performMutation(args);
     }
 
     return this.runWithValidationRules({
-      write: (repository, validateWrittenRecords) =>
+      write: (repository, writtenRecordsValidator) =>
         repository.performMutation({
           ...args,
           selectQueryBuilder:
             repository === this
               ? args.selectQueryBuilder
               : args.selectQueryBuilder.clone(repository.options.executor),
-          validateWrittenRecords,
+          writtenRecordsValidator,
         }),
     });
   }
@@ -1493,14 +1656,14 @@ export class WorkspaceRepository<TEntity extends ObjectLiteral = ObjectRecord> {
     kind,
     columnsToReturn,
     data,
-    validateWrittenRecords,
+    writtenRecordsValidator,
   }: {
     selectQueryBuilder: WorkspaceSelectQueryBuilder;
     rowLevelPermissionsApplied: boolean;
     kind: MutationKind;
     columnsToReturn: string[];
     data?: Partial<ObjectRecord>;
-    validateWrittenRecords?: ValidateWrittenRecords;
+    writtenRecordsValidator?: WrittenRecordsValidator;
   }): Promise<ObjectRecord[]> {
     await this.validateWriteIsPermitted({
       operationType: OPERATION_TYPE_BY_MUTATION_KIND[kind],
@@ -1519,10 +1682,10 @@ export class WorkspaceRepository<TEntity extends ObjectLiteral = ObjectRecord> {
       );
     }
 
-    // The before-image only feeds events, scoped-write checks and files field diffs
     const canSkipBeforeImage =
       this.options.shouldBypassPermissionChecks &&
       this.options.shouldSkipEventEmission &&
+      !writtenRecordsValidator?.shouldReadRecordsBeforeWrite &&
       !(
         kind === 'update' &&
         isDefined(data) &&
@@ -1530,10 +1693,17 @@ export class WorkspaceRepository<TEntity extends ObjectLiteral = ObjectRecord> {
           data,
           this.options.flatObjectMetadata.id,
         )
-      );
+      ) &&
+      !(await this.options.internalContext.recordAccessGroupWrite.isRecordsBeforeWriteRequired(
+        this.buildRecordAccessGroupWriteTarget(),
+      ));
 
     const eventSelectQueryBuilder =
       this.buildEventSnapshotQueryBuilder(selectQueryBuilder);
+
+    if (writtenRecordsValidator?.shouldReadRecordsBeforeWrite) {
+      eventSelectQueryBuilder.forUpdate();
+    }
 
     const recordsBefore = canSkipBeforeImage
       ? []
@@ -1593,16 +1763,28 @@ export class WorkspaceRepository<TEntity extends ObjectLiteral = ObjectRecord> {
       );
     }
 
+    const relatedRecordsBeforeDelete =
+      kind === 'delete'
+        ? await this.options.internalContext.recordAccessGroupWrite.findRelatedRecordsBeforeDelete(
+            {
+              ...this.buildRecordAccessGroupWriteTarget(),
+              recordIds: recordsBefore
+                .map((recordBefore) => recordBefore.id)
+                .filter(isNonEmptyString),
+              recordsBefore,
+              transactionScope: this.buildRecordPermissionTransactionScope(),
+            },
+          )
+        : undefined;
+
     const mutationResult = await this.morphAndExecute({
       selectQueryBuilder,
       kind,
-      columnsToReturn:
-        kind === 'update'
-          ? getUpdateEventColumnsToReturn(
-              columnsToReturn,
-              this.options.tableShape,
-            )
-          : columnsToReturn,
+      columnsToReturn: getMutationEventColumnsToReturn({
+        kind,
+        columnsToReturn,
+        tableShape: this.options.tableShape,
+      }),
       setColumns,
     });
 
@@ -1610,15 +1792,28 @@ export class WorkspaceRepository<TEntity extends ObjectLiteral = ObjectRecord> {
       await this.releaseRecordStock(mutationResult.generatedMaps.length);
     }
 
-    await validateWrittenRecords?.(mutationResult.generatedMaps);
-
-    if (kind === 'update') {
-      await this.recomputeRecordAccessGroupIdsOfRecords(
-        mutationResult.generatedMaps
-          .map((record) => record.id)
-          .filter(isNonEmptyString),
-      );
+    if (isDefined(writtenRecordsValidator)) {
+      await writtenRecordsValidator.validate({
+        writtenRecords: mutationResult.generatedMaps,
+        recordsBeforeWrite: writtenRecordsValidator.shouldReadRecordsBeforeWrite
+          ? this.formatResult<ObjectRecord[]>(recordsBefore)
+          : [],
+      });
     }
+
+    const writtenRecordIds = mutationResult.generatedMaps
+      .map((record) => record.id)
+      .filter(isNonEmptyString);
+
+    await this.recomputeRecordAccessGroupIdsAfterWrite({
+      writtenRecordIds,
+      isRecomputingWrittenRecords: kind === 'update',
+      recordsBefore,
+      updatedColumnNames: isDefined(setColumns)
+        ? Object.keys(setColumns)
+        : undefined,
+      relatedRecordsBeforeDelete,
+    });
 
     if (isDefined(filesFieldFileIds)) {
       await this.filesFieldSync.updateFileEntityRecords(filesFieldFileIds);
@@ -1631,20 +1826,29 @@ export class WorkspaceRepository<TEntity extends ObjectLiteral = ObjectRecord> {
             noFormatting: true,
           });
 
+    const writtenRecordIdSet = new Set(writtenRecordIds);
+    const isWrittenRecord = ({ id }: ObjectRecord) =>
+      writtenRecordIdSet.has(id);
+    const writtenRecordsBefore = recordsBefore.filter(isWrittenRecord);
+    const writtenRecordsAfter = recordsAfterWrite?.filter(isWrittenRecord);
+
     const recordsAfter =
       kind === 'update' && isDefined(setColumns)
         ? mergeReturnedUpdateTimestamps(
             mergeRecordsWithUpdateValues(
-              getUpdateEventRecords(recordsBefore, recordsAfterWrite ?? []),
+              getUpdateEventRecords(
+                writtenRecordsBefore,
+                writtenRecordsAfter ?? [],
+              ),
               setColumns,
             ),
             mutationResult.generatedMaps,
           )
-        : recordsAfterWrite;
+        : writtenRecordsAfter;
 
     this.emitMutationEvent({
       kind,
-      recordsBefore,
+      recordsBefore: writtenRecordsBefore,
       recordsAfter,
     });
 
@@ -1729,18 +1933,31 @@ export class WorkspaceRepository<TEntity extends ObjectLiteral = ObjectRecord> {
     );
   }
 
-  private async recomputeRecordAccessGroupIdsOfRecords(
-    recordIds: string[],
-  ): Promise<void> {
-    await this.options.internalContext.recordPermissions.recomputeRecordAccessGroupIdsOfRecords(
-      {
-        featureFlagsMap: this.options.internalContext.featureFlagsMap,
-        workspaceId: this.options.internalContext.workspaceId,
-        objectMetadataId: this.options.flatObjectMetadata.id,
-        recordIds,
+  private async recomputeRecordAccessGroupIdsAfterWrite(args: {
+    writtenRecordIds: string[];
+    isRecomputingWrittenRecords: boolean;
+    recordsBefore: ObjectRecord[];
+    updatedColumnNames?: string[];
+    relatedRecordsBeforeDelete?: RelatedRecords[];
+  }): Promise<void> {
+    const { recordAccessGroupWrite, recordAccessGroupQueue, workspaceId } =
+      this.options.internalContext;
+
+    await recordAccessGroupQueue.queueRecompute({
+      workspaceId,
+      recordsToQueue: await recordAccessGroupWrite.recomputeAfterWrite({
+        ...this.buildRecordAccessGroupWriteTarget(),
+        ...args,
         transactionScope: this.buildRecordPermissionTransactionScope(),
-      },
-    );
+      }),
+    });
+  }
+
+  private buildRecordAccessGroupWriteTarget() {
+    return {
+      workspaceId: this.options.internalContext.workspaceId,
+      objectMetadataId: this.options.flatObjectMetadata.id,
+    };
   }
 
   private buildRecordPermissionTransactionScope(): RecordPermissionTransactionScope {
@@ -1766,9 +1983,9 @@ export class WorkspaceRepository<TEntity extends ObjectLiteral = ObjectRecord> {
 
     const actions = MUTATION_EVENT_ACTIONS_BY_KIND[kind];
 
-    const formattedBefore = this.formatResult<ObjectRecord[]>(recordsBefore);
+    const formattedBefore = this.formatEventRecords(recordsBefore);
     const formattedAfter = isDefined(recordsAfter)
-      ? this.formatResult<ObjectRecord[]>(recordsAfter)
+      ? this.formatEventRecords(recordsAfter)
       : undefined;
 
     for (const action of actions) {
@@ -1791,15 +2008,40 @@ export class WorkspaceRepository<TEntity extends ObjectLiteral = ObjectRecord> {
     }
   }
 
+  // Event snapshots read stored columns, where a computed column holds no meaningful value
+  private formatEventRecords(records: ObjectRecord[]): ObjectRecord[] {
+    const computedFieldNames = new Set(
+      (this.options.tableShape.computedColumnShapes ?? []).map(
+        ({ columnName }) =>
+          this.options.tableShape.columnShapeByColumnName[columnName]
+            ?.fieldName,
+      ),
+    );
+    const formattedRecords = this.formatResult<ObjectRecord[]>(records);
+
+    if (computedFieldNames.size === 0) {
+      return formattedRecords;
+    }
+
+    return formattedRecords.map((record) => ({
+      ...Object.fromEntries(
+        Object.entries(record).filter(
+          ([fieldName]) => !computedFieldNames.has(fieldName),
+        ),
+      ),
+      id: record.id,
+    }));
+  }
+
   private async onBeforeExecute(
     queryBuilder: WorkspaceSelectQueryBuilder,
   ): Promise<void> {
     await this.applyRowLevelPermissionPredicates(queryBuilder);
     await this.validateQueryIsPermitted(queryBuilder);
-    await this.nullifyRlsRuleUnreadableFields(queryBuilder);
+    await this.makeRlsRuleFieldsUnreadable(queryBuilder);
   }
 
-  private async nullifyRlsRuleUnreadableFields(
+  private async makeRlsRuleFieldsUnreadable(
     queryBuilder: WorkspaceSelectQueryBuilder,
   ): Promise<void> {
     if (this.options.shouldBypassPermissionChecks) {
@@ -1817,50 +2059,65 @@ export class WorkspaceRepository<TEntity extends ObjectLiteral = ObjectRecord> {
     for (const { alias, tableShape } of aliases) {
       if (
         !isDefined(tableShape) ||
-        !queryBuilder.markColumnNullifyApplied(alias)
+        !queryBuilder.markUnreadableColumnsApplied(alias)
       ) {
         continue;
       }
 
-      const principals = this.resolvePermissionsPrincipalsOrThrow();
-      const rlsRuleUnreadableFieldsByRole =
-        await this.options.internalContext.recordPermissions.findRlsRuleUnreadableFieldsByRole(
-          { principals, objectMetadataId: tableShape.objectMetadataId },
+      const unreadableFieldsSQLConditions =
+        await this.options.internalContext.recordFieldPermissions.buildUnreadableFieldsSQLConditions(
+          {
+            principals: this.resolvePermissionsPrincipalsOrThrow(),
+            objectMetadataId: tableShape.objectMetadataId,
+            tableAlias: alias,
+          },
         );
 
-      if (!isNonEmptyArray(rlsRuleUnreadableFieldsByRole)) {
+      if (!isNonEmptyArray(unreadableFieldsSQLConditions)) {
         continue;
       }
 
+      const flatObjectMetadata =
+        this.options.flatObjectMetadataByObjectMetadataId(
+          tableShape.objectMetadataId,
+        );
       const columnEntries = Object.entries(
         getColumnNameToFieldMetadataIdMap(
-          this.options.flatObjectMetadataByObjectMetadataId(
-            tableShape.objectMetadataId,
-          ),
+          flatObjectMetadata,
           this.options.internalContext.flatFieldMetadataMaps,
         ),
       );
+      const relationShapes = Object.values(tableShape.relationShapeByFieldName);
 
       for (const {
-        roleId,
         fieldMetadataIds,
-      } of rlsRuleUnreadableFieldsByRole) {
-        queryBuilder.nullifyColumnsWhen({
+        sqlCondition,
+        placeholderFieldMetadataIds,
+      } of unreadableFieldsSQLConditions) {
+        const unreadableColumnEntries = columnEntries.filter(
+          ([, fieldMetadataId]) => fieldMetadataIds.includes(fieldMetadataId),
+        );
+
+        queryBuilder.makeColumnsUnreadableWhen({
           alias,
-          columnNames: columnEntries
+          columnNames: unreadableColumnEntries.map(
+            ([columnName]) => columnName,
+          ),
+          condition: sqlCondition,
+          placeholderColumnNames: unreadableColumnEntries
             .filter(([, fieldMetadataId]) =>
-              fieldMetadataIds.includes(fieldMetadataId),
+              placeholderFieldMetadataIds.includes(fieldMetadataId),
             )
             .map(([columnName]) => columnName),
-          condition:
-            await this.options.internalContext.recordPermissions.buildRlsRuleSqlConditionOrThrow(
-              {
-                principals,
-                objectMetadataId: tableShape.objectMetadataId,
-                roleId,
-                tableAlias: alias,
-              },
-            ),
+        });
+        queryBuilder.makeRelationsUnreadableWhen({
+          alias,
+          relationFieldNames: relationShapes
+            .filter(({ fieldMetadataId }) =>
+              fieldMetadataIds.includes(fieldMetadataId),
+            )
+            .map(({ fieldName }) => fieldName),
+          condition: sqlCondition,
         });
       }
     }
@@ -1940,6 +2197,101 @@ export class WorkspaceRepository<TEntity extends ObjectLiteral = ObjectRecord> {
         operationType: 'read',
       });
     }
+
+    await this.applyComputedTableSourcePermissions(queryBuilder);
+  }
+
+  private async applyComputedTableSourcePermissions(
+    queryBuilder: WorkspaceSelectQueryBuilder,
+  ): Promise<void> {
+    const principals = this.resolvePermissionsPrincipalsOrThrow();
+    const { recordPermissions, recordFieldPermissions } =
+      this.options.internalContext;
+
+    for (const tableShape of queryBuilder.getTableShapesMissingComputedTableSourcePermissions()) {
+      const permissions: ComputedTableSourcePermissions = {
+        lookupAccessConditionByAlias: {},
+        unreadableFieldConditions: [],
+      };
+      const parameters: ObjectLiteral = {};
+      const sources = [
+        {
+          alias: COMPUTED_COLUMN_RECORD_ALIAS,
+          objectMetadataId: tableShape.objectMetadataId,
+        },
+        ...(tableShape.computedLookupShapes ?? []).flatMap(
+          ({ alias, relationFieldName }) => {
+            const relationShape =
+              tableShape.relationShapeByFieldName[relationFieldName];
+
+            return isDefined(relationShape)
+              ? [
+                  {
+                    alias,
+                    objectMetadataId: relationShape.targetObjectMetadataId,
+                  },
+                ]
+              : [];
+          },
+        ),
+      ];
+
+      const sourcePermissions = await Promise.all(
+        sources.map(async ({ alias, objectMetadataId }) => {
+          const [accessCondition, unreadableFieldsSQLConditions] =
+            await Promise.all([
+              alias === COMPUTED_COLUMN_RECORD_ALIAS
+                ? true
+                : recordPermissions.buildReadRecordsAccessSQLCondition({
+                    principals,
+                    objectMetadataId,
+                    tableAlias: alias,
+                  }),
+              recordFieldPermissions.buildUnreadableFieldsSQLConditions({
+                principals,
+                objectMetadataId,
+                tableAlias: alias,
+              }),
+            ]);
+
+          return { alias, accessCondition, unreadableFieldsSQLConditions };
+        }),
+      );
+
+      for (const {
+        alias,
+        accessCondition,
+        unreadableFieldsSQLConditions,
+      } of sourcePermissions) {
+        if (accessCondition === false) {
+          permissions.lookupAccessConditionByAlias[alias] = false;
+          continue;
+        }
+
+        if (accessCondition !== true) {
+          permissions.lookupAccessConditionByAlias[alias] = accessCondition.sql;
+          Object.assign(parameters, accessCondition.parameters);
+        }
+
+        for (const {
+          fieldMetadataIds,
+          sqlCondition,
+        } of unreadableFieldsSQLConditions) {
+          permissions.unreadableFieldConditions.push({
+            alias,
+            fieldMetadataIds,
+            condition: sqlCondition.sql,
+          });
+          Object.assign(parameters, sqlCondition.parameters);
+        }
+      }
+
+      queryBuilder.setComputedTableSourcePermissions({
+        objectMetadataId: tableShape.objectMetadataId,
+        permissions,
+        parameters,
+      });
+    }
   }
 
   private async applyRowLevelPermissionPredicateForAlias({
@@ -1992,7 +2344,7 @@ export class WorkspaceRepository<TEntity extends ObjectLiteral = ObjectRecord> {
     isMainAlias: boolean;
     flatObjectMetadata: FlatObjectMetadata;
     operationType: ObjectRecordsOperationType;
-  }): Promise<SqlCondition | boolean> {
+  }): Promise<SQLCondition | boolean> {
     if (isMainAlias) {
       await this.options.internalContext.recordPermissions.assertCanRunOperationOrThrow(
         {
@@ -2004,14 +2356,84 @@ export class WorkspaceRepository<TEntity extends ObjectLiteral = ObjectRecord> {
       );
     }
 
-    return this.options.internalContext.recordPermissions.buildManyRecordsAccessCondition(
-      {
-        principals: this.resolvePermissionsPrincipalsOrThrow(),
+    const { recordPermissions } = this.options.internalContext;
+    const principals = this.resolvePermissionsPrincipalsOrThrow();
+
+    if (operationType === 'read') {
+      return recordPermissions.buildReadRecordsAccessSQLCondition({
+        principals,
         objectMetadataId: flatObjectMetadata.id,
-        operationType,
         tableAlias: alias,
-      },
+      });
+    }
+
+    return recordPermissions.buildWriteRecordsAccessSQLCondition({
+      principals,
+      objectMetadataId: flatObjectMetadata.id,
+      operationType,
+      tableAlias: alias,
+    });
+  }
+
+  async filterRecordIdsWithReadableRelation({
+    recordIds,
+    relationFieldName,
+  }: {
+    recordIds: string[];
+    relationFieldName: string;
+  }): Promise<string[]> {
+    const relationFieldMetadataId =
+      this.options.tableShape.relationShapeByFieldName[relationFieldName]
+        ?.fieldMetadataId;
+
+    if (!isDefined(relationFieldMetadataId)) {
+      throw new TwentyOrmException(
+        `Relation "${relationFieldName}" does not exist on "${this.options.tableShape.nameSingular}"`,
+        TwentyOrmExceptionCode.UNKNOWN_RELATION,
+      );
+    }
+
+    if (this.options.shouldBypassPermissionChecks || recordIds.length === 0) {
+      return recordIds;
+    }
+
+    const alias = this.options.tableShape.nameSingular;
+    const unreadableSQLConditions = (
+      await this.options.internalContext.recordFieldPermissions.buildUnreadableFieldsSQLConditions(
+        {
+          principals: this.resolvePermissionsPrincipalsOrThrow(),
+          objectMetadataId: this.options.flatObjectMetadata.id,
+          tableAlias: alias,
+        },
+      )
+    )
+      .filter(({ fieldMetadataIds }) =>
+        fieldMetadataIds.includes(relationFieldMetadataId),
+      )
+      .map(({ sqlCondition }) => sqlCondition);
+    const readableCondition = renderReadableCondition(
+      unreadableSQLConditions.map(({ sql }) => sql),
     );
+
+    if (!isDefined(readableCondition)) {
+      return recordIds;
+    }
+
+    const readableRelationRecords = await this.createQueryBuilder(alias)
+      .setFindOptions({ select: { id: true } })
+      .where(`${escapeIdentifier(alias)}."id" IN (:...recordIds)`, {
+        recordIds,
+      })
+      .andWhere(
+        readableCondition,
+        Object.assign(
+          {},
+          ...unreadableSQLConditions.map(({ parameters }) => parameters),
+        ),
+      )
+      .getMany<{ id: string }>();
+
+    return readableRelationRecords.map(({ id }) => id);
   }
 
   async isReadDisabled(): Promise<boolean> {

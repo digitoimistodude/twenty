@@ -4,6 +4,7 @@ import {
   type PageLayoutWidgetManifest,
   TWENTY_STANDARD_APPLICATION_UNIVERSAL_IDENTIFIER,
 } from 'twenty-shared/application';
+import { buildDeviceConditionalEvaluationNode } from 'twenty-shared/conditional-evaluation';
 import {
   AggregateOperations,
   FieldMetadataType,
@@ -147,6 +148,7 @@ const allPetsView: FlatView = {
   kanbanAggregateOperationFieldMetadataId: null,
   calendarFieldMetadataId: null,
   calendarEndFieldMetadataId: null,
+  listPinnedFieldMetadataId: null,
   mainGroupByFieldMetadataId: null,
   overrides: null,
   viewFieldIds: [],
@@ -916,6 +918,14 @@ describe('reconstructPageLayoutsManifest', () => {
             position: null,
           }),
           buildFlatPageLayoutWidget({
+            pageLayoutWidgetManifest: buildNotesWidgetManifest(
+              'unconfigured-widget',
+            ),
+            pageLayoutTabUniversalIdentifier: OVERVIEW_TAB_UID,
+            universalConfiguration:
+              null as unknown as FlatPageLayoutWidget['universalConfiguration'],
+          }),
+          buildFlatPageLayoutWidget({
             pageLayoutWidgetManifest: {
               ...buildNotesWidgetManifest('grid-widget'),
               position: {
@@ -933,6 +943,14 @@ describe('reconstructPageLayoutsManifest', () => {
               buildNotesWidgetManifest('conditional-widget'),
             pageLayoutTabUniversalIdentifier: OVERVIEW_TAB_UID,
             conditionalAvailabilityExpression: 'device === "mobile"',
+          }),
+          buildFlatPageLayoutWidget({
+            pageLayoutWidgetManifest: buildNotesWidgetManifest(
+              'conditional-tree-widget',
+            ),
+            pageLayoutTabUniversalIdentifier: OVERVIEW_TAB_UID,
+            conditionalAvailability:
+              buildDeviceConditionalEvaluationNode('MOBILE'),
           }),
           buildFlatPageLayoutWidget({
             pageLayoutWidgetManifest: {
@@ -1038,11 +1056,17 @@ describe('reconstructPageLayoutsManifest', () => {
     expect(reasonOf(coverage, 'unpositioned-widget')).toBe(
       'page layout widget without a position',
     );
+    expect(reasonOf(coverage, 'unconfigured-widget')).toBe(
+      'page layout widget without a configuration',
+    );
     expect(reasonOf(coverage, 'grid-widget')).toBe(
       'page layout widget positioned for another layout mode than its tab',
     );
     expect(reasonOf(coverage, 'conditional-widget')).toBe(
       'page layout widget with a conditional availability expression',
+    );
+    expect(reasonOf(coverage, 'conditional-tree-widget')).toBe(
+      'page layout widget with a conditional availability tree',
     );
     expect(reasonOf(coverage, 'missing-object-widget')).toBe(
       'page layout widget on an object that does not exist',

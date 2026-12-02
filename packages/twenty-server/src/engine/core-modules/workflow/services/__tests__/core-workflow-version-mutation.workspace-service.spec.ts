@@ -4,11 +4,10 @@ import { WorkflowActionType } from 'twenty-shared/workflow';
 
 import { CacheLockService } from 'src/engine/core-modules/cache-lock/cache-lock.service';
 import { WorkflowVersionEntity } from 'src/engine/core-modules/workflow/entities/workflow-version.entity';
-import { CoreWorkflowIdResolutionService } from 'src/engine/core-modules/workflow/services/core-workflow-id-resolution.service';
+import { CoreWorkflowAccessService } from 'src/engine/core-modules/workflow/services/core-workflow-access.service';
 import { CoreWorkflowVersionListService } from 'src/engine/core-modules/workflow/services/core-workflow-version-list.service';
 import { CoreWorkflowVersionMutationWorkspaceService } from 'src/engine/core-modules/workflow/services/core-workflow-version-mutation.workspace-service';
 import { CoreWorkflowVersionWriteService } from 'src/engine/core-modules/workflow/services/core-workflow-version-write.service';
-import { WorkflowCoreSyncService } from 'src/engine/core-modules/workflow/services/workflow-core-sync.service';
 import { getWorkspaceScopedRepositoryToken } from 'src/engine/twenty-orm/workspace-scoped-repository/get-workspace-scoped-repository-token.util';
 import { WorkflowVersionStepOperationsWorkspaceService } from 'src/modules/workflow/workflow-builder/workflow-version-step/workflow-version-step-operations.workspace-service';
 import { type WorkflowAiAgentAction } from 'src/modules/workflow/workflow-executor/workflow-actions/types/workflow-action.type';
@@ -54,7 +53,6 @@ const buildService = async ({
   };
   const workflowVersionStepOperationsWorkspaceService = {
     runStepCreationSideEffectsAndBuildStep: jest.fn(),
-    runWorkflowVersionStepDeletionSideEffects: jest.fn(),
   };
 
   const testingModule = await Test.createTestingModule({
@@ -64,13 +62,12 @@ const buildService = async ({
         provide: getWorkspaceScopedRepositoryToken(WorkflowVersionEntity),
         useValue: {},
       },
-      { provide: CoreWorkflowIdResolutionService, useValue: {} },
+      { provide: CoreWorkflowAccessService, useValue: {} },
       {
         provide: CoreWorkflowVersionWriteService,
         useValue: coreWorkflowVersionWriteService,
       },
       { provide: CoreWorkflowVersionListService, useValue: {} },
-      { provide: WorkflowCoreSyncService, useValue: {} },
       {
         provide: WorkflowVersionStepOperationsWorkspaceService,
         useValue: workflowVersionStepOperationsWorkspaceService,
@@ -113,7 +110,6 @@ describe('CoreWorkflowVersionMutationWorkspaceService.updateStep', () => {
 
     const updatedStep = await service.updateStep({
       workspaceId: WORKSPACE_ID,
-      userWorkspaceId: undefined,
       coreWorkflowVersionId: CORE_WORKFLOW_VERSION_ID,
       step,
     });
@@ -134,9 +130,6 @@ describe('CoreWorkflowVersionMutationWorkspaceService.updateStep', () => {
     expect(coreWorkflowVersionWriteService.writeContent).toHaveBeenCalledWith(
       expect.objectContaining({ steps: [builtStep] }),
     );
-    expect(
-      workflowVersionStepOperationsWorkspaceService.runWorkflowVersionStepDeletionSideEffects,
-    ).toHaveBeenCalledWith({ step: existingStep, workspaceId: WORKSPACE_ID });
   });
 
   it('updates an AI step in place when its agent is unchanged', async () => {
@@ -154,7 +147,6 @@ describe('CoreWorkflowVersionMutationWorkspaceService.updateStep', () => {
 
     const updatedStep = await service.updateStep({
       workspaceId: WORKSPACE_ID,
-      userWorkspaceId: undefined,
       coreWorkflowVersionId: CORE_WORKFLOW_VERSION_ID,
       step,
     });
@@ -169,9 +161,6 @@ describe('CoreWorkflowVersionMutationWorkspaceService.updateStep', () => {
     });
     expect(
       workflowVersionStepOperationsWorkspaceService.runStepCreationSideEffectsAndBuildStep,
-    ).not.toHaveBeenCalled();
-    expect(
-      workflowVersionStepOperationsWorkspaceService.runWorkflowVersionStepDeletionSideEffects,
     ).not.toHaveBeenCalled();
   });
 });

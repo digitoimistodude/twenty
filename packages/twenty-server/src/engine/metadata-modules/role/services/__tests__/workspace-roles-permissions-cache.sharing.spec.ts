@@ -16,7 +16,17 @@ const compute = ({
   return service.computeForCache({
     workspaceId: 'workspace',
     rows: {
-      role: [{ id: 'role', canAccessAllTools, canUpdateAllSettings }],
+      role: [
+        {
+          id: 'role',
+          canAccessAllTools,
+          canUpdateAllSettings,
+          canReadAllObjectRecords: true,
+          canUpdateAllObjectRecords: true,
+          canSoftDeleteAllObjectRecords: true,
+          canDestroyAllObjectRecords: true,
+        },
+      ],
       objectMetadata: [
         {
           id: 'thread',
@@ -44,6 +54,7 @@ const compute = ({
       fieldPermission: { byRoleId: new Map() },
       rowLevelPermissionPredicate: { byRoleId: new Map() },
       rowLevelPermissionPredicateGroup: { byRoleId: new Map() },
+      rowLevelPermissionRule: { byRoleId: new Map() },
       fieldMetadata: [],
     },
   } as never).role.objects.thread;

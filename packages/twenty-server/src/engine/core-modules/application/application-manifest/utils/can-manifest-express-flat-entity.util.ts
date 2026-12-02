@@ -18,7 +18,9 @@ const WORKSPACE_BOUND_PROPERTIES = [
 
 type ProbedPropertyName =
   | (typeof WORKSPACE_BOUND_PROPERTIES)[number]
-  | 'frontComponentUniversalIdentifier';
+  | 'frontComponentUniversalIdentifier'
+  | 'workflowId'
+  | 'agentId';
 
 type ProbedFlatEntity = {
   universalIdentifier: string;
@@ -46,7 +48,18 @@ export const canManifestExpressFlatEntity = ({
     return false;
   }
 
-  if (metadataName === 'role' && flatEntity.isEditable === false) {
+  if (
+    metadataName === 'role' &&
+    isDefined(flatEntity.isEditable) &&
+    !flatEntity.isEditable
+  ) {
+    return false;
+  }
+
+  if (
+    metadataName === 'navigationMenuItem' &&
+    (isDefined(flatEntity.workflowId) || isDefined(flatEntity.agentId))
+  ) {
     return false;
   }
 

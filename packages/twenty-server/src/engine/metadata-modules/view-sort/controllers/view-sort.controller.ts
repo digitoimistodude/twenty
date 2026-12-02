@@ -23,13 +23,6 @@ import { FlatEntityMapsRestApiExceptionFilter } from 'src/engine/metadata-module
 import { PermissionsRestApiExceptionFilter } from 'src/engine/permissions/utils/permissions-rest-api-exception.filter';
 import { CreateViewSortInput } from 'src/engine/metadata-modules/view-sort/dtos/inputs/create-view-sort.input';
 import { type ViewSortDTO } from 'src/engine/metadata-modules/view-sort/dtos/view-sort.dto';
-import {
-  generateViewSortExceptionMessage,
-  generateViewSortUserFriendlyExceptionMessage,
-  ViewSortException,
-  ViewSortExceptionCode,
-  ViewSortExceptionMessageKey,
-} from 'src/engine/metadata-modules/view-sort/exceptions/view-sort.exception';
 import { ViewSortRestApiExceptionFilter } from 'src/engine/metadata-modules/view-sort/filters/view-sort-rest-api-exception.filter';
 import { ViewSortService } from 'src/engine/metadata-modules/view-sort/services/view-sort.service';
 import { WorkspaceMigrationRunnerRestApiExceptionFilter } from 'src/engine/workspace-manager/workspace-migration/filters/workspace-migration-runner-rest-api-exception.filter';
@@ -58,8 +51,13 @@ export class ViewSortController {
     @Query('viewId') viewId?: string,
   ) {
     const items = viewId
-      ? await this.viewSortService.findByViewId(workspace.id, viewId)
-      : await this.viewSortService.findByWorkspaceId(workspace.id);
+      ? await this.viewSortService.findByViewId({
+          workspaceId: workspace.id,
+          viewId,
+        })
+      : await this.viewSortService.findByWorkspaceId({
+          workspaceId: workspace.id,
+        });
 
     return paginateMetadataRestItems({ items, request });
   }
@@ -69,24 +67,10 @@ export class ViewSortController {
     @Param('id') id: string,
     @AuthWorkspace() workspace: WorkspaceEntity,
   ): Promise<ViewSortDTO> {
-    const viewSort = await this.viewSortService.findById(id, workspace.id);
-
-    if (!isDefined(viewSort)) {
-      throw new ViewSortException(
-        generateViewSortExceptionMessage(
-          ViewSortExceptionMessageKey.VIEW_SORT_NOT_FOUND,
-          id,
-        ),
-        ViewSortExceptionCode.VIEW_SORT_NOT_FOUND,
-        {
-          userFriendlyMessage: generateViewSortUserFriendlyExceptionMessage(
-            ViewSortExceptionMessageKey.VIEW_SORT_NOT_FOUND,
-          ),
-        },
-      );
-    }
-
-    return viewSort;
+    return this.viewSortService.findByIdOrThrow({
+      id,
+      workspaceId: workspace.id,
+    });
   }
 
   @Post()

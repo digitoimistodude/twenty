@@ -20,6 +20,7 @@ import { ToolExecutorService } from 'src/engine/core-modules/tool-provider/servi
 import { ToolModule } from 'src/engine/core-modules/tool/tool.module';
 import { UserEntity } from 'src/engine/core-modules/user/user.entity';
 import { AgentToolsModule } from 'src/engine/metadata-modules/ai/ai-agent/tools/agent-tools.module';
+import { AgentChatToolsModule } from 'src/engine/metadata-modules/ai/ai-chat/tools/agent-chat-tools.module';
 import { ApplicationTranslationCatalogModule } from 'src/engine/metadata-modules/application-translation-catalog/application-translation-catalog.module';
 import { WorkspaceManyOrAllFlatEntityMapsCacheModule } from 'src/engine/metadata-modules/flat-entity/services/workspace-many-or-all-flat-entity-maps-cache.module';
 import { McpServerClientModule } from 'src/engine/metadata-modules/mcp-server/mcp-server-client.module';
@@ -37,8 +38,7 @@ import { EmailingModule } from 'src/modules/emailing/emailing.module';
 import { ToolIndexResolver } from './resolvers/tool-index.resolver';
 import { ToolRegistryService } from './services/tool-registry.service';
 
-// Workflow and Dashboard tools modules reach AiAgentExecutionModule, which imports this module,
-// so their @Global() modules provide tokens consumed via @Optional() @Inject instead of being imported.
+// Global tokens avoid circular imports through AiAgentExecutionModule.
 
 @Module({
   imports: [
@@ -58,6 +58,7 @@ import { ToolRegistryService } from './services/tool-registry.service';
     WebhookToolsModule,
     RoleToolsModule,
     AgentToolsModule,
+    AgentChatToolsModule,
     MetadataToolsModule,
     EmailingModule,
     TypeOrmModule.forFeature([UserEntity, FileEntity]),

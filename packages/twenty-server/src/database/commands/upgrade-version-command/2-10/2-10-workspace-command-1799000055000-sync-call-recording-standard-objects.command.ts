@@ -201,8 +201,15 @@ const buildLegacyCalendarEventRecordingPreferenceFieldMetadata = ({
   searchFieldMetadataIds: [],
   searchFieldMetadataUniversalIdentifiers: [],
   fieldMetadataOptionIds: [],
+  rowLevelPermissionPredicateIds: [],
+  relationRowLevelPermissionPredicateIds: [],
+  workspaceMemberRowLevelPermissionPredicateIds: [],
   fieldMetadataOptionUniversalIdentifiers: [],
+  rowLevelPermissionPredicateUniversalIdentifiers: [],
+  relationRowLevelPermissionPredicateUniversalIdentifiers: [],
+  workspaceMemberRowLevelPermissionPredicateUniversalIdentifiers: [],
   universalSettings: null,
+  formula: null,
 });
 
 @RegisteredWorkspaceCommand('2.10.0', 1799000055000)

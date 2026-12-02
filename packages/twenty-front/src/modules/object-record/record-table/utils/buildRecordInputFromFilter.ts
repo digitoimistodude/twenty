@@ -10,6 +10,7 @@ import { deepMerge, isDefined } from 'twenty-shared/utils';
 export const buildRecordInputFromFilter = ({
   currentRecordFilters,
   objectMetadataItem,
+  uneditableFields = [],
   currentWorkspaceMember,
   currentRecordId,
   timeZone,
@@ -23,6 +24,7 @@ export const buildRecordInputFromFilter = ({
       relation?: Pick<FieldMetadataItemRelation, 'type'> | null;
     })[];
   };
+  uneditableFields?: string[];
   currentWorkspaceMember?: CurrentWorkspaceMember;
   currentRecordId?: string;
   timeZone: string;
@@ -41,7 +43,10 @@ export const buildRecordInputFromFilter = ({
     // A view filtered on "created after X" would otherwise stamp every new
     // record with X as its creation date. Fields the user cannot edit are
     // set by the server, never by a filter.
-    if (fieldMetadataItem.isUIEditable === false) {
+    if (
+      fieldMetadataItem.isUIEditable === false ||
+      uneditableFields.includes(fieldMetadataItem.id)
+    ) {
       return;
     }
 

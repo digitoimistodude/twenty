@@ -116,6 +116,10 @@
 
 .search[data-dropdown-search] {
   font-size: var(--t-font-size-sm);
+
+  &::-webkit-search-cancel-button {
+    appearance: none;
+  }
 }
 
 .status {
@@ -130,7 +134,7 @@
   flex: none;
   font-size: var(--t-font-size-md);
   font-weight: var(--t-font-weight-medium);
-  gap: var(--t-spacing-1);
+  gap: var(--t-spacing-2);
   min-block-size: 33px;
   padding-inline: var(--t-spacing-2);
 }

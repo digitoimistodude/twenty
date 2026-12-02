@@ -24,13 +24,6 @@ import { PermissionsRestApiExceptionFilter } from 'src/engine/permissions/utils/
 import { CreateViewGroupInput } from 'src/engine/metadata-modules/view-group/dtos/inputs/create-view-group.input';
 import { UpdateViewGroupInput } from 'src/engine/metadata-modules/view-group/dtos/inputs/update-view-group.input';
 import { type ViewGroupDTO } from 'src/engine/metadata-modules/view-group/dtos/view-group.dto';
-import {
-  generateViewGroupExceptionMessage,
-  generateViewGroupUserFriendlyExceptionMessage,
-  ViewGroupException,
-  ViewGroupExceptionCode,
-  ViewGroupExceptionMessageKey,
-} from 'src/engine/metadata-modules/view-group/exceptions/view-group.exception';
 import { ViewGroupRestApiExceptionFilter } from 'src/engine/metadata-modules/view-group/filters/view-group-rest-api-exception.filter';
 import { ViewGroupService } from 'src/engine/metadata-modules/view-group/services/view-group.service';
 import { WorkspaceMigrationRunnerRestApiExceptionFilter } from 'src/engine/workspace-manager/workspace-migration/filters/workspace-migration-runner-rest-api-exception.filter';
@@ -59,8 +52,13 @@ export class ViewGroupController {
     @Query('viewId') viewId?: string,
   ) {
     const items = viewId
-      ? await this.viewGroupService.findByViewId(workspace.id, viewId)
-      : await this.viewGroupService.findByWorkspaceId(workspace.id);
+      ? await this.viewGroupService.findByViewId({
+          workspaceId: workspace.id,
+          viewId,
+        })
+      : await this.viewGroupService.findByWorkspaceId({
+          workspaceId: workspace.id,
+        });
 
     return paginateMetadataRestItems({ items, request });
   }
@@ -70,24 +68,10 @@ export class ViewGroupController {
     @Param('id') id: string,
     @AuthWorkspace() workspace: WorkspaceEntity,
   ): Promise<ViewGroupDTO> {
-    const viewGroup = await this.viewGroupService.findById(id, workspace.id);
-
-    if (!isDefined(viewGroup)) {
-      throw new ViewGroupException(
-        generateViewGroupExceptionMessage(
-          ViewGroupExceptionMessageKey.VIEW_GROUP_NOT_FOUND,
-          id,
-        ),
-        ViewGroupExceptionCode.VIEW_GROUP_NOT_FOUND,
-        {
-          userFriendlyMessage: generateViewGroupUserFriendlyExceptionMessage(
-            ViewGroupExceptionMessageKey.VIEW_GROUP_NOT_FOUND,
-          ),
-        },
-      );
-    }
-
-    return viewGroup;
+    return this.viewGroupService.findByIdOrThrow({
+      id,
+      workspaceId: workspace.id,
+    });
   }
 
   @Post()

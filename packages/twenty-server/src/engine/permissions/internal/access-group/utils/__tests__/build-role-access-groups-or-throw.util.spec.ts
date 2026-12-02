@@ -5,6 +5,7 @@ import {
   type RowLevelPermissionPredicateGroup,
   RowLevelPermissionPredicateGroupLogicalOperator,
   RowLevelPermissionPredicateOperand,
+  type RowLevelRecordsPermissions,
 } from 'twenty-shared/types';
 
 import { createEmptyFlatEntityMaps } from 'src/engine/metadata-modules/flat-entity/constant/create-empty-flat-entity-maps.constant';
@@ -88,6 +89,31 @@ const ROOT_AND_NESTED_GROUPS = [
   }),
 ];
 
+const buildRule = ({
+  ruleId = RULE_ID,
+  predicates,
+  predicateGroups = ROOT_AND_NESTED_GROUPS,
+  canReadRecords = true,
+  canUpdateRecords = false,
+}: {
+  ruleId?: string;
+  predicates: RowLevelPermissionPredicate[];
+  predicateGroups?: RowLevelPermissionPredicateGroup[];
+  canReadRecords?: boolean;
+  canUpdateRecords?: boolean;
+}): RowLevelRecordsPermissions => ({
+  ruleId,
+  canCreateRecords: false,
+  canReadRecords,
+  canUpdateRecords,
+  canSoftDeleteRecords: false,
+  canDestroyRecords: false,
+  predicates,
+  predicateGroups,
+  unreadableFields: [],
+  uneditableFields: [],
+});
+
 const buildRowLevelPermissions = ({
   predicates,
   predicateGroups = ROOT_AND_NESTED_GROUPS,
@@ -96,15 +122,7 @@ const buildRowLevelPermissions = ({
   predicateGroups?: RowLevelPermissionPredicateGroup[];
 }): ObjectRecordsPermissions => ({
   ...noAccess,
-  rowLevelRecordsPermissions: {
-    canCreateRecords: false,
-    canReadRecords: true,
-    canUpdateRecords: false,
-    canSoftDeleteRecords: false,
-    canDestroyRecords: false,
-    predicates,
-    predicateGroups,
-  },
+  rowLevelRecordsPermissions: [buildRule({ predicates, predicateGroups })],
 });
 
 const UNGROUPED_RULE_PERMISSIONS = buildRowLevelPermissions({
@@ -125,12 +143,18 @@ const build = (
     Partial<Parameters<typeof buildRoleAccessGroupsOrThrow>[0]>,
 ) =>
   buildRoleAccessGroupsOrThrow({
-    roleId: ROLE_ID,
     objectMetadataId: OBJECT_METADATA_ID,
     workspaceMembers: [],
     flatFieldMetadataMaps,
     ...overrides,
   });
+
+const findMemberFieldValues = (
+  accessGroup: ReturnType<typeof build>[number],
+) =>
+  accessGroup.type === 'RLS_MEMBER_VALUE'
+    ? accessGroup.memberFieldValues
+    : null;
 
 describe('buildRoleAccessGroupsOrThrow', () => {
   it('should make no group for a role with no access', () => {
@@ -147,8 +171,7 @@ describe('buildRoleAccessGroupsOrThrow', () => {
       objectMetadataId: 'other-object-metadata-id',
     });
 
-    expect(accessGroup.rowLevelPermissionPredicateGroupId).toBeNull();
-    expect(accessGroup.memberFieldValues).toBeNull();
+    expect(accessGroup.type).toBe('ALL_RECORDS');
     expect(accessGroup.groupHash).not.toBe(otherObjectAccessGroup.groupHash);
   });
 
@@ -176,9 +199,7 @@ describe('buildRoleAccessGroupsOrThrow', () => {
       }),
     });
 
-    expect(accessGroups).toHaveLength(1);
-    expect(accessGroups[0].rowLevelPermissionPredicateGroupId).toBe(RULE_ID);
-    expect(accessGroups[0].memberFieldValues).toBeNull();
+    expect(accessGroups.map(({ type }) => type)).toEqual(['RLS_RULE']);
   });
 
   it('should make one group per list value, shared by members with the same value', () => {
@@ -198,9 +219,7 @@ describe('buildRoleAccessGroupsOrThrow', () => {
     );
 
     expect(uniqueGroupHashes.size).toBe(2);
-    expect(
-      accessGroups.map((accessGroup) => accessGroup.memberFieldValues),
-    ).toEqual([
+    expect(accessGroups.map(findMemberFieldValues)).toEqual([
       { [MEMBER_FIELD_KEY]: 'sales' },
       { [MEMBER_FIELD_KEY]: 'support' },
       { [MEMBER_FIELD_KEY]: 'sales' },
@@ -221,9 +240,7 @@ describe('buildRoleAccessGroupsOrThrow', () => {
       workspaceMembers: [{ ...JANE, teams: ['support', 'sales'] }, BOB],
     });
 
-    expect(
-      accessGroups.map((accessGroup) => accessGroup.memberFieldValues),
-    ).toEqual([
+    expect(accessGroups.map(findMemberFieldValues)).toEqual([
       { [MEMBER_FIELD_KEY]: ['sales', 'support'] },
       { [MEMBER_FIELD_KEY]: ['sales'] },
     ]);
@@ -247,9 +264,9 @@ describe('buildRoleAccessGroupsOrThrow', () => {
       workspaceMembers: [JANE],
     });
 
-    expect(
-      accessGroups.map((accessGroup) => accessGroup.memberFieldValues),
-    ).toEqual([{ [MEMBER_FIELD_KEY]: ['sales', 'support'] }]);
+    expect(accessGroups.map(findMemberFieldValues)).toEqual([
+      { [MEMBER_FIELD_KEY]: ['sales', 'support'] },
+    ]);
   });
 
   it('should make one rule per role and object, whatever the predicates hang on', () => {
@@ -279,21 +296,66 @@ describe('buildRoleAccessGroupsOrThrow', () => {
 
     expect(
       accessGroups.map((accessGroup) => [
-        accessGroup.rowLevelPermissionPredicateGroupId,
-        accessGroup.memberFieldValues,
+        accessGroup.type,
+        findMemberFieldValues(accessGroup),
       ]),
     ).toEqual([
-      [RULE_ID, { [MEMBER_FIELD_KEY]: 'sales' }],
-      [RULE_ID, { [MEMBER_FIELD_KEY]: 'support' }],
+      ['RLS_MEMBER_VALUE', { [MEMBER_FIELD_KEY]: 'sales' }],
+      ['RLS_MEMBER_VALUE', { [MEMBER_FIELD_KEY]: 'support' }],
     ]);
   });
 
   it('should make a group for predicates without a predicate group', () => {
     expect(
       build({ objectRecordsPermissions: UNGROUPED_RULE_PERMISSIONS }).map(
-        (accessGroup) => accessGroup.rowLevelPermissionPredicateGroupId,
+        ({ type }) => type,
       ),
-    ).toEqual([null]);
+    ).toEqual(['RLS_RULE']);
+  });
+
+  it('should make one group per rule granting an asked operation', () => {
+    const objectRecordsPermissions: ObjectRecordsPermissions = {
+      ...noAccess,
+      rowLevelRecordsPermissions: [
+        buildRule({ predicates: [buildPredicate({ id: 'first' })] }),
+        buildRule({
+          ruleId: 'second-rule-id',
+          predicates: [buildPredicate({ id: 'second', value: 'London' })],
+        }),
+        buildRule({
+          ruleId: 'update-rule-id',
+          predicates: [buildPredicate({ id: 'third', value: 'Berlin' })],
+          canReadRecords: false,
+          canUpdateRecords: true,
+        }),
+      ],
+    };
+
+    const accessGroups = build({
+      objectRecordsPermissions,
+      operationTypes: ['read'],
+    });
+
+    expect(accessGroups.map(({ type }) => type)).toEqual([
+      'RLS_RULE',
+      'RLS_RULE',
+    ]);
+    expect(new Set(accessGroups.map(({ groupHash }) => groupHash)).size).toBe(
+      2,
+    );
+  });
+
+  it('should make an all records group next to the rule groups when the role reaches all records', () => {
+    expect(
+      build({
+        objectRecordsPermissions: {
+          ...buildRowLevelPermissions({
+            predicates: [buildPredicate({ id: 'predicate' })],
+          }),
+          canReadAllRecords: true,
+        },
+      }).map(({ type }) => type),
+    ).toEqual(['ALL_RECORDS', 'RLS_RULE']);
   });
 
   it('should not give predicates without a predicate group the hash of an all records group', () => {
@@ -391,5 +453,88 @@ describe('buildRoleAccessGroupsOrThrow', () => {
         }),
       }),
     ).toEqual([]);
+  });
+
+  describe('literal value lists', () => {
+    const buildValueListPermissions = ({
+      ruleId = RULE_ID,
+      values,
+      unreadableFields = [],
+    }: {
+      ruleId?: string;
+      values: string[];
+      unreadableFields?: string[];
+    }): ObjectRecordsPermissions => ({
+      ...noAccess,
+      unreadableFields,
+      rowLevelRecordsPermissions: [
+        buildRule({
+          ruleId,
+          predicates: [
+            buildPredicate({
+              id: `${ruleId}-predicate`,
+              value: values,
+              rowLevelPermissionPredicateGroupId: ruleId,
+            }),
+          ],
+          predicateGroups: [
+            buildPredicateGroup({
+              id: ruleId,
+              parentRowLevelPermissionPredicateGroupId: null,
+            }),
+          ],
+        }),
+      ],
+    });
+
+    it('should make one group per listed value', () => {
+      expect(
+        build({
+          objectRecordsPermissions: buildValueListPermissions({
+            values: ['channel-a', 'channel-b'],
+          }),
+        }).map((accessGroup) =>
+          accessGroup.type === 'RLS_LITERAL_VALUE'
+            ? [accessGroup.type, accessGroup.value]
+            : [accessGroup.type],
+        ),
+      ).toEqual([
+        ['RLS_LITERAL_VALUE', 'channel-a'],
+        ['RLS_LITERAL_VALUE', 'channel-b'],
+      ]);
+    });
+
+    it('should give the same group to a value listed by another rule', () => {
+      const [, channelBGroup] = build({
+        objectRecordsPermissions: buildValueListPermissions({
+          values: ['channel-a', 'channel-b'],
+        }),
+      });
+      const [otherRuleGroup] = build({
+        objectRecordsPermissions: buildValueListPermissions({
+          ruleId: 'other-rule-id',
+          values: ['channel-b'],
+        }),
+      });
+
+      expect(otherRuleGroup.groupHash).toBe(channelBGroup.groupHash);
+    });
+
+    it('should keep groups apart when they cannot read the same fields', () => {
+      const [readableGroup] = build({
+        objectRecordsPermissions: buildValueListPermissions({
+          values: ['channel-a'],
+        }),
+      });
+      const [unreadableGroup] = build({
+        objectRecordsPermissions: buildValueListPermissions({
+          values: ['channel-a'],
+          unreadableFields: ['subject-field-id'],
+        }),
+      });
+
+      expect(unreadableGroup.groupHash).not.toBe(readableGroup.groupHash);
+      expect(unreadableGroup.unreadableFieldIds).toEqual(['subject-field-id']);
+    });
   });
 });

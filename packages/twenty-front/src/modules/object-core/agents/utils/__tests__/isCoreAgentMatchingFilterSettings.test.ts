@@ -11,10 +11,13 @@ import { isCoreAgentMatchingFilterSettings } from '@/object-core/agents/utils/is
 const buildAgent = (overrides: Partial<CoreAgent>): CoreAgent => ({
   __typename: 'Agent',
   id: 'agent-1',
+  universalIdentifier: 'agent-universal-identifier-1',
   name: 'leadQualifier',
   label: 'Lead qualifier',
   description: null,
   icon: null,
+  avatarColor: null,
+  avatarShape: null,
   prompt: 'Prompt',
   modelId: 'workspace-default-model',
   responseFormat: null,

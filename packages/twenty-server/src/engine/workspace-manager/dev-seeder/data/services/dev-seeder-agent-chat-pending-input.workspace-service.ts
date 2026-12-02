@@ -23,7 +23,6 @@ import { type AgentChatThreadWorkspaceEntity } from 'src/engine/metadata-modules
 import { WorkspaceCacheService } from 'src/engine/workspace-cache/services/workspace-cache.service';
 import { AGENT_CHAT_PENDING_INPUT_THREAD_DATA_SEED_IDS } from 'src/engine/workspace-manager/dev-seeder/core/constants/agent-chat-seeds.constant';
 import { SEED_APPLE_WORKSPACE_ID } from 'src/engine/workspace-manager/dev-seeder/core/constants/seeder-workspaces.constant';
-import { USER_WORKSPACE_DATA_SEED_IDS } from 'src/engine/workspace-manager/dev-seeder/core/utils/seed-user-workspaces.util';
 import { COMPANY_DATA_SEED_IDS } from 'src/engine/workspace-manager/dev-seeder/data/constants/company-data-seeds.constant';
 import { OPPORTUNITY_DATA_SEED_IDS } from 'src/engine/workspace-manager/dev-seeder/data/constants/opportunity-data-seeds.constant';
 import { WORKSPACE_MEMBER_DATA_SEED_IDS } from 'src/engine/workspace-manager/dev-seeder/data/constants/workspace-member-data-seeds.constant';
@@ -42,15 +41,12 @@ const AGENT_CHAT_PENDING_INPUT_SEED_NAMESPACE =
 const MEMBERS = {
   TIM: {
     workspaceMemberId: WORKSPACE_MEMBER_DATA_SEED_IDS.TIM,
-    userWorkspaceId: USER_WORKSPACE_DATA_SEED_IDS.TIM,
   },
   JONY: {
     workspaceMemberId: WORKSPACE_MEMBER_DATA_SEED_IDS.JONY,
-    userWorkspaceId: USER_WORKSPACE_DATA_SEED_IDS.JONY,
   },
   PHIL: {
     workspaceMemberId: WORKSPACE_MEMBER_DATA_SEED_IDS.PHIL,
-    userWorkspaceId: USER_WORKSPACE_DATA_SEED_IDS.PHIL,
   },
 } as const;
 
@@ -98,13 +94,13 @@ const AIRBNB_FOLLOW_UP_EMAIL: SeededEmail = {
   to: 'partnerships@airbnb.com',
   cc: 'tim@apple.dev',
   subject: 'Next steps after our demo',
-  body: '<p>Hi Airbnb team,</p><p>Thanks for your time on Tuesday. As promised, here is a summary of what we covered: shared inboxes for your host support team, and workflows that route requests by region.</p><p>Would next Thursday work for a technical deep dive with your IT team?</p><p>Best,<br>Jony</p>',
+  html: '<p>Hi Airbnb team,</p><p>Thanks for your time on Tuesday. As promised, here is a summary of what we covered: shared inboxes for your host support team, and workflows that route requests by region.</p><p>Would next Thursday work for a technical deep dive with your IT team?</p><p>Best,<br>Jony</p>',
 };
 
 const STRIPE_QUOTE_EMAIL: SeededEmail = {
   to: 'procurement@stripe.com',
   subject: 'Your renewal quote for 2027',
-  body: '<p>Hi Stripe team,</p><p>Please find your renewal quote for 2027 below: 120 seats on the Organization plan, with the 10% multi-year discount we discussed.</p><p>Let me know if anything needs to change before you sign.</p><p>Best,<br>Tim</p>',
+  html: '<p>Hi Stripe team,</p><p>Please find your renewal quote for 2027 below: 120 seats on the Organization plan, with the 10% multi-year discount we discussed.</p><p>Let me know if anything needs to change before you sign.</p><p>Best,<br>Tim</p>',
 };
 
 // the snapshot holds the seeded values, so approving the update runs instead of reporting a conflict
@@ -190,13 +186,13 @@ const FIGMA_CALL_FIELDS: RequestFormField[] = [
 const LINEAR_WELCOME_EMAIL: SeededEmail = {
   to: 'ops@linear.app',
   subject: 'Welcome to Twenty, Linear',
-  body: '<p>Hi Linear team,</p><p>Welcome aboard! Phil will run your onboarding: expect a kickoff invite from him this week, with SSO and your data import on the agenda.</p><p>Best,<br>Tim</p>',
+  html: '<p>Hi Linear team,</p><p>Welcome aboard! Phil will run your onboarding: expect a kickoff invite from him this week, with SSO and your data import on the agenda.</p><p>Best,<br>Tim</p>',
 };
 
 const FIGMA_WELCOME_EMAIL: SeededEmail = {
   to: 'it@figma.com',
   subject: 'Welcome to Twenty, Figma',
-  body: '<p>Hi Figma team,</p><p>Welcome aboard! Your workspace is ready, and we will start with the pipeline import you asked about on our last call.</p><p>Best,<br>Tim</p>',
+  html: '<p>Hi Figma team,</p><p>Welcome aboard! Your workspace is ready, and we will start with the pipeline import you asked about on our last call.</p><p>Best,<br>Tim</p>',
 };
 
 type ConversationToSeed = {
@@ -441,7 +437,7 @@ export class DevSeederAgentChatPendingInputWorkspaceService {
       turnId: questionTurnId,
       role: AgentMessageRole.USER,
       agentId: null,
-      senderUserWorkspaceId: askedBy.userWorkspaceId,
+      senderWorkspaceMemberId: askedBy.workspaceMemberId,
       parts: [{ type: 'text', text: conversation.prompt }],
     });
 
@@ -465,7 +461,7 @@ export class DevSeederAgentChatPendingInputWorkspaceService {
       turnId: questionTurnId,
       role: AgentMessageRole.ASSISTANT,
       agentId: null,
-      senderUserWorkspaceId: null,
+      senderWorkspaceMemberId: null,
       parts: mapAiStepsToUIMessageParts([
         {
           content: [
@@ -514,7 +510,7 @@ export class DevSeederAgentChatPendingInputWorkspaceService {
       turnId: answerTurnId,
       role: AgentMessageRole.USER,
       agentId: null,
-      senderUserWorkspaceId: askedBy.userWorkspaceId,
+      senderWorkspaceMemberId: askedBy.workspaceMemberId,
       parts: [{ type: 'text', text: completion.answerText }],
     });
 
@@ -525,7 +521,7 @@ export class DevSeederAgentChatPendingInputWorkspaceService {
       turnId: answerTurnId,
       role: AgentMessageRole.ASSISTANT,
       agentId: null,
-      senderUserWorkspaceId: null,
+      senderWorkspaceMemberId: null,
       parts: [{ type: 'text', text: conversation.answer.reply }],
     });
   }

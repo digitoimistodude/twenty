@@ -3,15 +3,21 @@
 import {
   type ObjectRecordsOperationType,
   type ObjectRecordsPermissions,
+  type RowLevelRecordsPermissions,
 } from 'twenty-shared/types';
-import { canReachSomeRecords, isDefined } from 'twenty-shared/utils';
+import {
+  canAccessThroughAllRecordsPermission,
+  isDefined,
+  canRlsRuleAccessOperation,
+} from 'twenty-shared/utils';
 
 import { type FlatEntityMaps } from 'src/engine/metadata-modules/flat-entity/types/flat-entity-maps.type';
 import { type OrmFlatFieldMetadata } from 'src/engine/metadata-modules/flat-field-metadata/types/orm-flat-field-metadata.type';
-import { type AccessGroupWithoutCompactId } from 'src/engine/permissions/internal/access-group/types/access-group.type';
+import { type AccessGroupWithoutCompactId } from 'src/engine/permissions/internal/access-group/types/access-group-without-compact-id.type';
 import { buildAccessGroupMemberFieldValuesOrThrow } from 'src/engine/permissions/internal/access-group/utils/build-access-group-member-field-values-or-throw.util';
 import { computeAccessGroupHash } from 'src/engine/permissions/internal/access-group/utils/compute-access-group-hash.util';
-import { type RowLevelPermissionWorkspaceMember } from 'src/engine/permissions/internal/rls/types/row-level-permission-workspace-member.type';
+import { resolveAccessGroupRuleShape } from 'src/engine/permissions/internal/access-group/utils/resolve-access-group-rule-shape.util';
+import { type RlsWorkspaceMember } from 'src/engine/permissions/internal/rls/types/rls-workspace-member.type';
 
 const ALL_OPERATION_TYPES: ObjectRecordsOperationType[] = [
   'create',
@@ -22,90 +28,124 @@ const ALL_OPERATION_TYPES: ObjectRecordsOperationType[] = [
 ];
 
 export const buildRoleAccessGroupsOrThrow = ({
-  roleId,
   objectMetadataId,
   objectRecordsPermissions,
   operationTypes = ALL_OPERATION_TYPES,
   workspaceMembers,
   flatFieldMetadataMaps,
 }: {
-  roleId: string;
   objectMetadataId: string;
   objectRecordsPermissions: ObjectRecordsPermissions | undefined;
   operationTypes?: ObjectRecordsOperationType[];
-  workspaceMembers: RowLevelPermissionWorkspaceMember[];
+  workspaceMembers: RlsWorkspaceMember[];
   flatFieldMetadataMaps: FlatEntityMaps<OrmFlatFieldMetadata>;
 }): AccessGroupWithoutCompactId[] => {
-  const isReachable = operationTypes.some((operationType) =>
-    canReachSomeRecords({ objectRecordsPermissions, operationType }),
-  );
-
-  if (!isDefined(objectRecordsPermissions) || !isReachable) {
+  if (!isDefined(objectRecordsPermissions)) {
     return [];
   }
 
-  const buildAccessGroup = ({
-    rowLevelPermissionPredicateGroupId,
-    memberFieldValues,
-  }: Pick<
-    AccessGroupWithoutCompactId,
-    'rowLevelPermissionPredicateGroupId' | 'memberFieldValues'
-  >): AccessGroupWithoutCompactId => ({
-    groupHash: computeAccessGroupHash({
-      roleId,
-      objectMetadataId,
-      rowLevelRecordsPermissions:
-        objectRecordsPermissions.rowLevelRecordsPermissions,
-      rowLevelPermissionPredicateGroupId,
-      memberFieldValues,
+  const isReachingAllRecords = operationTypes.some((operationType) =>
+    canAccessThroughAllRecordsPermission({
+      objectRecordsPermissions,
+      operationType,
     }),
-    roleId,
-    objectMetadataId,
-    rowLevelPermissionPredicateGroupId,
-    memberFieldValues,
-  });
-
-  const { rowLevelRecordsPermissions } = objectRecordsPermissions;
-
-  if (!isDefined(rowLevelRecordsPermissions)) {
-    return [
-      buildAccessGroup({
-        rowLevelPermissionPredicateGroupId: null,
-        memberFieldValues: null,
-      }),
-    ];
-  }
-
-  const { predicates, predicateGroups } = rowLevelRecordsPermissions;
-  const rowLevelPermissionPredicateGroupId =
-    predicateGroups.find(
-      ({ parentRowLevelPermissionPredicateGroupId }) =>
-        !isDefined(parentRowLevelPermissionPredicateGroupId),
-    )?.id ?? null;
-  const workspaceMemberBoundPredicates = predicates.filter(
-    ({ workspaceMemberFieldMetadataId }) =>
-      isDefined(workspaceMemberFieldMetadataId),
   );
-
-  if (workspaceMemberBoundPredicates.length === 0) {
-    return [
-      buildAccessGroup({
-        rowLevelPermissionPredicateGroupId,
-        memberFieldValues: null,
-      }),
-    ];
-  }
-
-  return workspaceMembers.flatMap((workspaceMember) =>
-    buildAccessGroupMemberFieldValuesOrThrow({
-      workspaceMemberBoundPredicates,
-      workspaceMember,
-      flatFieldMetadataMaps,
-    }).map((memberFieldValues) =>
-      buildAccessGroup({
-        rowLevelPermissionPredicateGroupId,
-        memberFieldValues,
+  const rowLevelPermissionRules = (
+    objectRecordsPermissions.rowLevelRecordsPermissions ?? []
+  ).filter((rule) =>
+    operationTypes.some((operationType) =>
+      canRlsRuleAccessOperation({
+        rule,
+        operationType,
       }),
     ),
   );
+
+  const unreadableFieldIdsOfObject = objectRecordsPermissions.unreadableFields;
+
+  const buildAllRecordsAccessGroup = (): AccessGroupWithoutCompactId => {
+    const { ruleShapeHash, unreadableFieldIds } = resolveAccessGroupRuleShape({
+      objectMetadataId,
+      objectUnreadableFieldIds: unreadableFieldIdsOfObject,
+      rowLevelPermissionRule: null,
+    });
+
+    return {
+      type: 'ALL_RECORDS',
+      groupHash: computeAccessGroupHash({
+        ruleShapeHash,
+        accessGroupSplitValue: { type: 'ALL_RECORDS' },
+      }),
+      objectMetadataId,
+      ruleShapeHash,
+      unreadableFieldIds,
+    };
+  };
+
+  const buildRuleAccessGroups = (
+    rowLevelPermissionRule: RowLevelRecordsPermissions,
+  ): AccessGroupWithoutCompactId[] => {
+    const { ruleShapeHash, unreadableFieldIds, splitPredicate } =
+      resolveAccessGroupRuleShape({
+        objectMetadataId,
+        objectUnreadableFieldIds: unreadableFieldIdsOfObject,
+        rowLevelPermissionRule,
+      });
+    const groupShape = { objectMetadataId, ruleShapeHash, unreadableFieldIds };
+
+    if (isDefined(splitPredicate)) {
+      return [...new Set(splitPredicate.value)].map((value) => ({
+        ...groupShape,
+        type: 'RLS_LITERAL_VALUE',
+        groupHash: computeAccessGroupHash({
+          ruleShapeHash,
+          accessGroupSplitValue: { type: 'RLS_LITERAL_VALUE', value },
+        }),
+        value,
+      }));
+    }
+
+    const workspaceMemberBoundPredicates =
+      rowLevelPermissionRule.predicates.filter(
+        ({ workspaceMemberFieldMetadataId }) =>
+          isDefined(workspaceMemberFieldMetadataId),
+      );
+
+    if (workspaceMemberBoundPredicates.length === 0) {
+      return [
+        {
+          ...groupShape,
+          type: 'RLS_RULE',
+          groupHash: computeAccessGroupHash({
+            ruleShapeHash,
+            accessGroupSplitValue: { type: 'RLS_RULE' },
+          }),
+        },
+      ];
+    }
+
+    return workspaceMembers.flatMap((workspaceMember) =>
+      buildAccessGroupMemberFieldValuesOrThrow({
+        workspaceMemberBoundPredicates,
+        workspaceMember,
+        flatFieldMetadataMaps,
+      }).map((memberFieldValues) => ({
+        ...groupShape,
+        type: 'RLS_MEMBER_VALUE' as const,
+        groupHash: computeAccessGroupHash({
+          ruleShapeHash,
+          accessGroupSplitValue: {
+            type: 'RLS_MEMBER_VALUE',
+            memberFieldValues,
+          },
+        }),
+        memberFieldValues,
+      })),
+    );
+  };
+
+  return [
+    ...(isReachingAllRecords ? [buildAllRecordsAccessGroup()] : []),
+    ...rowLevelPermissionRules.flatMap(buildRuleAccessGroups),
+  ];
 };

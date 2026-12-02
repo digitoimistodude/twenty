@@ -4,16 +4,23 @@ import { isDefined } from 'twenty-shared/utils';
 import { Text } from 'twenty-ui/primitives/typography';
 import { themeCssVariables } from 'twenty-ui/theme';
 
-import { dateLocaleState } from '@/localization/states/dateLocaleState';
-import { useAtomStateValue } from '@/ui/utilities/state/jotai/hooks/useAtomStateValue';
-import { beautifyPastDateRelativeToNow } from '~/utils/date-utils';
+import { ChatMessageTime } from '@/chat/components/ChatMessageTime';
+import { CHAT_MESSAGE_HEADER_BOTTOM_MARGIN } from '@/chat/constants/ChatMessageHeaderBottomMargin';
+import { CHAT_MESSAGE_HEADER_HEIGHT } from '@/chat/constants/ChatMessageHeaderHeight';
 
 const StyledHeader = styled.div`
   align-items: center;
   display: flex;
+  gap: ${themeCssVariables.spacing[2]};
+  height: ${CHAT_MESSAGE_HEADER_HEIGHT};
+  margin-bottom: ${CHAT_MESSAGE_HEADER_BOTTOM_MARGIN};
+  min-width: 0;
+`;
+
+const StyledAuthor = styled.div`
+  align-items: center;
+  display: flex;
   gap: ${themeCssVariables.spacing[1]};
-  height: ${themeCssVariables.spacing[4]};
-  margin-bottom: ${themeCssVariables.spacing[3]};
   min-width: 0;
 `;
 
@@ -32,25 +39,25 @@ export const ChatMessageHeader = ({
   name,
   createdAt,
 }: ChatMessageHeaderProps) => {
-  const { localeCatalog } = useAtomStateValue(dateLocaleState);
-
   return (
     <StyledHeader>
       {avatar}
-      <Text
-        render={<span />}
-        size="sm"
-        color="primary"
-        weight="medium"
-        truncate
-      >
-        {name}
-      </Text>
-      {isDefined(createdAt) && (
-        <Text render={<StyledTime />} size="sm" color="light">
-          {beautifyPastDateRelativeToNow(createdAt, localeCatalog)}
+      <StyledAuthor>
+        <Text
+          render={<span />}
+          size="md"
+          color="primary"
+          weight="semibold"
+          truncate
+        >
+          {name}
         </Text>
-      )}
+        {isDefined(createdAt) && (
+          <StyledTime>
+            <ChatMessageTime date={createdAt} />
+          </StyledTime>
+        )}
+      </StyledAuthor>
     </StyledHeader>
   );
 };

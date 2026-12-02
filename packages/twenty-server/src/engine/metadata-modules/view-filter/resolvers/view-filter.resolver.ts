@@ -30,18 +30,26 @@ export class ViewFilterResolver {
     viewId?: string,
   ): Promise<ViewFilterDTO[]> {
     if (viewId) {
-      return this.viewFilterService.findByViewId(workspace.id, viewId);
+      return this.viewFilterService.findByViewId({
+        workspaceId: workspace.id,
+        viewId,
+      });
     }
 
-    return this.viewFilterService.findByWorkspaceId(workspace.id);
+    return this.viewFilterService.findByWorkspaceId({
+      workspaceId: workspace.id,
+    });
   }
 
   @Query(() => ViewFilterDTO, { nullable: true })
   async getViewFilter(
     @Args('id', { type: () => String }) id: string,
     @AuthWorkspace() workspace: WorkspaceEntity,
-  ): Promise<ViewFilterDTO | null> {
-    return this.viewFilterService.findById(id, workspace.id);
+  ): Promise<ViewFilterDTO> {
+    return this.viewFilterService.findByIdOrThrow({
+      id,
+      workspaceId: workspace.id,
+    });
   }
 
   @Mutation(() => ViewFilterDTO)

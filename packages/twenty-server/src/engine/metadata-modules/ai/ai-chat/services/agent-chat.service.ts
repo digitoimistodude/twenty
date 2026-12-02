@@ -15,7 +15,7 @@ import {
   isNonEmptyArray,
   isNonEmptyString,
 } from 'twenty-shared/utils';
-import { In, Not } from 'typeorm';
+import { In, IsNull, Not, Or } from 'typeorm';
 
 import { isBuiltInAssistantMessage } from 'src/engine/metadata-modules/ai/ai-history/utils/is-built-in-assistant-message.util';
 import { AgentMessageRole } from 'src/engine/metadata-modules/ai/ai-history/enums/agent-message-role.enum';
@@ -40,7 +40,7 @@ type AddMessageArgs = {
   turnStatus?: AgentTurnStatus;
   id?: string;
   workspaceId: string;
-  userWorkspaceId?: string;
+  workspaceMemberId?: string;
 };
 
 @Injectable()
@@ -61,33 +61,33 @@ export class AgentChatService {
 
   private getMessageSenderValues({
     workspaceId,
-    userWorkspaceId,
+    workspaceMemberId,
   }: {
     workspaceId: string;
-    userWorkspaceId?: string;
+    workspaceMemberId?: string;
   }) {
     return {
-      senderUserWorkspaceId: userWorkspaceId ?? null,
+      senderWorkspaceMemberId: workspaceMemberId ?? null,
       senderApplicationId: resolveMessageSenderApplicationId({
         workspaceId,
-        userWorkspaceId,
+        workspaceMemberId,
       }),
     };
   }
 
   private getMessageSenderActor({
     workspaceId,
-    userWorkspaceId,
+    workspaceMemberId,
   }: {
     workspaceId: string;
-    userWorkspaceId?: string;
+    workspaceMemberId?: string;
   }): ActorMetadata | undefined {
     const context = workspaceAuthContextStorage.getStore();
 
     return isDefined(context) &&
       isUserAuthContext(context) &&
       context.workspace.id === workspaceId &&
-      context.userWorkspaceId === userWorkspaceId
+      context.workspaceMemberId === workspaceMemberId
       ? buildActorMetadataFromAuthContext(context)
       : undefined;
   }
@@ -99,7 +99,7 @@ export class AgentChatService {
     turnStatus = AgentTurnStatus.RUNNING,
     id,
     workspaceId,
-    userWorkspaceId,
+    workspaceMemberId,
     scope,
   }: AddMessageArgs & { scope?: AgentHistoryTransactionScope }) {
     const turnId = await this.conversationWriterService.insertTurn({
@@ -107,13 +107,13 @@ export class AgentChatService {
       threadId,
       agentId: null,
       status: turnStatus,
-      createdBy: this.getMessageSenderActor({ workspaceId, userWorkspaceId }),
+      createdBy: this.getMessageSenderActor({ workspaceId, workspaceMemberId }),
       scope,
     });
 
     const senderValues = this.getMessageSenderValues({
       workspaceId,
-      userWorkspaceId,
+      workspaceMemberId,
     });
     const processedAt = new Date();
 
@@ -232,13 +232,40 @@ export class AgentChatService {
   async hasMessages({
     threadId,
     workspaceId,
+    excludedMessage,
   }: {
     threadId: string;
     workspaceId: string;
+    excludedMessage?: Pick<AgentMessageWorkspaceEntity, 'id' | 'turnId'>;
   }): Promise<boolean> {
     return this.messageRepository.existsBy(workspaceId, {
       threadId,
       role: Not(AgentMessageRole.SYSTEM),
+      ...(isDefined(excludedMessage) ? { id: Not(excludedMessage.id) } : {}),
+      ...(isDefined(excludedMessage?.turnId)
+        ? { turnId: Or(IsNull(), Not(excludedMessage.turnId)) }
+        : {}),
+    });
+  }
+
+  async findMemberMessage({
+    messageId,
+    threadId,
+    workspaceMemberId,
+    workspaceId,
+  }: {
+    messageId: string;
+    threadId: string;
+    workspaceMemberId: string;
+    workspaceId: string;
+  }): Promise<AgentMessageWorkspaceEntity | null> {
+    return this.messageRepository.findOne(workspaceId, {
+      where: {
+        id: messageId,
+        threadId,
+        role: AgentMessageRole.USER,
+        senderWorkspaceMemberId: workspaceMemberId,
+      },
     });
   }
 

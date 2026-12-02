@@ -13,7 +13,7 @@ import {
 } from 'src/engine/permissions/permissions.exception';
 import { InjectWorkspaceScopedRepository } from 'src/engine/twenty-orm/workspace-scoped-repository/inject-workspace-scoped-repository.decorator';
 import { WorkspaceScopedRepository } from 'src/engine/twenty-orm/workspace-scoped-repository/workspace-scoped-repository';
-import { PrincipalPermissionsService } from 'src/engine/permissions/principal-permissions.service';
+import { PrincipalPermissionsReadService } from 'src/engine/permissions/principal-permissions-read.service';
 import { type PermissionsAuthContext } from 'src/engine/permissions/principal/types/permissions-auth-context.type';
 import { getPermissionsPrincipalsRoleIds } from 'src/engine/permissions/internal/principal/utils/get-permissions-principals-role-ids.util';
 import { WorkspaceCacheService } from 'src/engine/workspace-cache/services/workspace-cache.service';
@@ -24,7 +24,7 @@ export class RolePermissionsService {
     @InjectWorkspaceScopedRepository(RoleTargetEntity)
     private readonly roleTargetRepository: WorkspaceScopedRepository<RoleTargetEntity>,
     private readonly workspaceCacheService: WorkspaceCacheService,
-    private readonly principalPermissionsService: PrincipalPermissionsService,
+    private readonly principalPermissionsReadService: PrincipalPermissionsReadService,
   ) {}
 
   public findRoleIds({
@@ -35,28 +35,28 @@ export class RolePermissionsService {
     return this.findPrincipalRoleIds(authContext);
   }
 
-  async findUserWorkspaceRoleIdOrThrow({
+  async findUserWorkspaceRoleIdsOrThrow({
     workspaceId,
     userWorkspaceId,
   }: {
     workspaceId: string;
     userWorkspaceId: string;
-  }): Promise<string> {
+  }): Promise<string[]> {
     const { userWorkspaceRoleMap } =
       await this.workspaceCacheService.getOrRecompute(workspaceId, [
         'userWorkspaceRoleMap',
       ]);
 
-    const roleId = userWorkspaceRoleMap[userWorkspaceId];
+    const roleIds = userWorkspaceRoleMap[userWorkspaceId];
 
-    if (!isDefined(roleId)) {
+    if (!isNonEmptyArray(roleIds)) {
       throw new PermissionsException(
         `User workspace ${userWorkspaceId} has no role assigned`,
         PermissionsExceptionCode.NO_ROLE_FOUND_FOR_USER_WORKSPACE,
       );
     }
 
-    return roleId;
+    return roleIds;
   }
 
   async findRolesByUserWorkspaceIds({
@@ -70,18 +70,20 @@ export class RolePermissionsService {
       return new Map();
     }
 
-    const allRoleTargets = await this.roleTargetRepository.find(workspaceId, {
-      where: {
-        userWorkspaceId: In(userWorkspaceIds),
-      },
-      relations: {
-        role: {
-          rolePermissionFlags: {
-            permissionFlag: true,
+    const allRoleTargets = (
+      await this.roleTargetRepository.find(workspaceId, {
+        where: {
+          userWorkspaceId: In(userWorkspaceIds),
+        },
+        relations: {
+          role: {
+            rolePermissionFlags: {
+              permissionFlag: true,
+            },
           },
         },
-      },
-    });
+      })
+    ).filter((roleTarget) => !roleTarget.isSystemSideEffect);
 
     if (!allRoleTargets.length) {
       return new Map();
@@ -110,7 +112,7 @@ export class RolePermissionsService {
   }: {
     workspaceId: string;
     workspaceMemberIds: string[];
-  }): Promise<(string | undefined)[]> {
+  }): Promise<string[][]> {
     const { flatWorkspaceMemberMaps, userWorkspaceRoleMap } =
       await this.workspaceCacheService.getOrRecompute(workspaceId, [
         'flatWorkspaceMemberMaps',
@@ -136,7 +138,7 @@ export class RolePermissionsService {
     }
 
     const principals =
-      await this.principalPermissionsService.resolvePermissionsPrincipals({
+      await this.principalPermissionsReadService.resolvePermissionsPrincipals({
         authContext,
       });
 

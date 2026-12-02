@@ -1,5 +1,6 @@
 import {
   FieldMetadataDefaultValue,
+  FieldMetadataFormula,
   FieldMetadataOptions,
   FieldMetadataSettings,
   FieldMetadataType,
@@ -28,6 +29,7 @@ import { ADD_FIELD_METADATA_DISABLED_FIELD_PERMISSION_ACTIONS_UPGRADE_COMMAND_NA
 import { ADD_METADATA_WRITABILITY_UPGRADE_COMMAND_NAME } from 'src/database/commands/upgrade-version-command/2-32/add-metadata-writability-upgrade-command-name.constant';
 import { ADD_FIELD_METADATA_IS_AUDIT_LOGGED_UPGRADE_COMMAND_NAME } from 'src/database/commands/upgrade-version-command/2-40/add-field-metadata-is-audit-logged-upgrade-command-name.constant';
 import { DROP_METADATA_STANDARD_OVERRIDES_COLUMN_UPGRADE_COMMAND_NAME } from 'src/database/commands/upgrade-version-command/2-20/drop-metadata-standard-overrides-column-upgrade-command-name.constant';
+import { ADD_FIELD_METADATA_FORMULA_COLUMN_UPGRADE_COMMAND_NAME } from 'src/database/commands/upgrade-version-command/2-65/add-field-metadata-formula-column-upgrade-command-name.constant';
 import { WasIntroducedInUpgrade } from 'src/engine/core-modules/upgrade/decorators/was-introduced-in-upgrade.decorator';
 import { WasRemovedInUpgrade } from 'src/engine/core-modules/upgrade/decorators/was-removed-in-upgrade.decorator';
 import { AssignIfIsGivenFieldMetadataType } from 'src/engine/metadata-modules/field-metadata/types/assign-if-is-given-field-metadata-type.type';
@@ -38,6 +40,7 @@ import { RENAME_IS_UI_READ_ONLY_TO_IS_UI_EDITABLE_UPGRADE_COMMAND_NAME } from 's
 import { ObjectMetadataEntity } from 'src/engine/metadata-modules/object-metadata/object-metadata.entity';
 import { FieldPermissionEntity } from 'src/engine/metadata-modules/object-permission/field-permission/field-permission.entity';
 import { FieldMetadataOptionEntity } from 'src/engine/metadata-modules/field-metadata-option/entities/field-metadata-option.entity';
+import { RowLevelPermissionPredicateEntity } from 'src/engine/metadata-modules/row-level-permission-predicate/entities/row-level-permission-predicate.entity';
 import { SearchFieldMetadataEntity } from 'src/engine/metadata-modules/search-field-metadata/search-field-metadata.entity';
 import { ViewFieldEntity } from 'src/engine/metadata-modules/view-field/entities/view-field.entity';
 import { ViewFilterEntity } from 'src/engine/metadata-modules/view-filter/entities/view-filter.entity';
@@ -125,11 +128,18 @@ export class FieldMetadataEntity<
   @Column({ type: 'jsonb', nullable: true })
   standardOverrides: WasRemovedInUpgrade<JsonbProperty<FieldMetadataOverrides> | null>;
 
+  // TODO: drop once 2.59 has run on every workspace; read options through resolveFlatFieldMetadataOptions.
   @Column('jsonb', { nullable: true })
   options: JsonbProperty<FieldMetadataOptions<TFieldMetadataType>>;
 
   @Column('jsonb', { nullable: true })
   settings: JsonbProperty<FieldMetadataSettings<TFieldMetadataType>>;
+
+  @WasIntroducedInUpgrade({
+    upgradeCommandName: ADD_FIELD_METADATA_FORMULA_COLUMN_UPGRADE_COMMAND_NAME,
+  })
+  @Column('jsonb', { nullable: true })
+  formula: JsonbProperty<FieldMetadataFormula> | null;
 
   @WasRemovedInUpgrade({
     upgradeCommandName:
@@ -291,4 +301,28 @@ export class FieldMetadataEntity<
     (fieldMetadataOption) => fieldMetadataOption.fieldMetadata,
   )
   fieldMetadataOptions: Relation<FieldMetadataOptionEntity[]>;
+
+  @OneToMany(
+    () => RowLevelPermissionPredicateEntity,
+    (rowLevelPermissionPredicate) => rowLevelPermissionPredicate.fieldMetadata,
+  )
+  rowLevelPermissionPredicates: Relation<RowLevelPermissionPredicateEntity[]>;
+
+  @OneToMany(
+    () => RowLevelPermissionPredicateEntity,
+    (rowLevelPermissionPredicate) =>
+      rowLevelPermissionPredicate.relationFieldMetadata,
+  )
+  relationRowLevelPermissionPredicates: Relation<
+    RowLevelPermissionPredicateEntity[]
+  >;
+
+  @OneToMany(
+    () => RowLevelPermissionPredicateEntity,
+    (rowLevelPermissionPredicate) =>
+      rowLevelPermissionPredicate.workspaceMemberFieldMetadata,
+  )
+  workspaceMemberRowLevelPermissionPredicates: Relation<
+    RowLevelPermissionPredicateEntity[]
+  >;
 }

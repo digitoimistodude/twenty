@@ -342,7 +342,6 @@ export class MessagingThreadCompletionService {
 
       const people = await personRepository.find({
         where: { id: In(personIds) },
-        select: { id: true, emails: true },
       });
 
       return [

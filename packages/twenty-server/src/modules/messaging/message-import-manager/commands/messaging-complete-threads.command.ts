@@ -120,8 +120,20 @@ export class MessagingCompleteThreadsCommand extends CommandRunner {
           limit: options.discoverLimit ?? DEFAULT_DISCOVER_LIMIT,
         });
 
-      totals.discoveredThreads += discovery.result.discoveredThreads;
-      totals.errors += discovery.result.errors;
+      const contactDiscovery =
+        await this.messagingThreadCompletionService.discoverContactThreadExternalIds(
+          {
+            workspaceId: options.workspaceId,
+            messageChannel,
+            connectedAccount,
+            limit: options.discoverLimit ?? DEFAULT_DISCOVER_LIMIT,
+          },
+        );
+
+      totals.discoveredThreads +=
+        discovery.result.discoveredThreads +
+        contactDiscovery.result.discoveredThreads;
+      totals.errors += discovery.result.errors + contactDiscovery.result.errors;
 
       const result =
         await this.messagingThreadCompletionService.completeThreads({
@@ -132,6 +144,7 @@ export class MessagingCompleteThreadsCommand extends CommandRunner {
             ...new Set([
               ...knownThreadExternalIds,
               ...discovery.threadExternalIds,
+              ...contactDiscovery.threadExternalIds,
             ]),
           ],
           dryRun,
@@ -161,10 +174,7 @@ export class MessagingCompleteThreadsCommand extends CommandRunner {
       await this.workspaceOrmManager.executeInWorkspaceContext(
         async () => {
           const associationRepository =
-            await this.workspaceOrmManager.getRepository(
-              'messageChannelMessageAssociation',
-              { shouldBypassPermissionChecks: true },
-            );
+            await this.workspaceOrmManager.getRepositoryWithoutPermissionChecks('messageChannelMessageAssociation');
 
           return associationRepository.find({
             where: { messageChannelId },

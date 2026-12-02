@@ -1,7 +1,8 @@
 import { Injectable, Logger } from '@nestjs/common';
 
 import { google } from 'googleapis';
-import { ILike, In } from 'typeorm';
+import { isNonEmptyString } from '@sniptt/guards';
+import { ILike, In, IsNull, Not } from 'typeorm';
 import { MessageFolderImportPolicy } from 'twenty-shared/types';
 import { isDefined } from 'twenty-shared/utils';
 
@@ -15,6 +16,8 @@ import { type MessageParticipantWorkspaceEntity } from 'src/modules/messaging/co
 import { type MessageWorkspaceEntity } from 'src/modules/messaging/common/standard-objects/message.workspace-entity';
 import { GmailGetMessagesService } from 'src/modules/messaging/message-import-manager/drivers/gmail/services/gmail-get-messages.service';
 import { MessagingSaveMessagesAndEnqueueContactCreationService } from 'src/modules/messaging/message-import-manager/services/messaging-save-messages-and-enqueue-contact-creation.service';
+import { type OpportunityWorkspaceEntity } from 'src/modules/opportunity/standard-objects/opportunity.workspace-entity';
+import { type PersonWorkspaceEntity } from 'src/modules/person/standard-objects/person.workspace-entity';
 
 export type ThreadDiscoveryResult = {
   discoveredThreads: number;
@@ -33,6 +36,10 @@ export type ThreadCompletionResult = {
 // replies, which both mailboxes received; later ones may exist in only one.
 const DISCOVERY_MESSAGE_IDS_PER_THREAD = 3;
 const FIND_CHUNK_SIZE = 500;
+
+const CLOSED_OPPORTUNITY_STAGES = ['CLOSED_WON', 'CLOSED_LOST'];
+const CONTACT_THREAD_LOOKBACK_DAYS = 180;
+const CONTACT_THREADS_PER_HANDLE = 20;
 
 // Gmail meters "units per minute per user"; a burst of thread reads next to
 // the regular sync trips it, and the quota comes back after a minute.
@@ -147,15 +154,16 @@ export class MessagingThreadCompletionService {
         // the reply that follows it, or the reply starts a thread of its own.
         messages.sort(
           (a, b) =>
-            new Date(a.receivedAt).getTime() - new Date(b.receivedAt).getTime(),
+            (a.receivedAt?.getTime() ?? 0) - (b.receivedAt?.getTime() ?? 0),
         );
 
-        await this.saveMessagesService.saveMessagesAndEnqueueContactCreation(
-          messages,
+        await this.saveMessagesService.saveMessagesAndEnqueueContactCreation({
+          messagesToSave: messages,
           messageChannel,
           connectedAccount,
           workspaceId,
-        );
+          folderLinkUpdate: 'add',
+        });
 
         result.importedMessages += messages.length;
       } catch (error) {
@@ -234,6 +242,151 @@ export class MessagingThreadCompletionService {
     return { threadExternalIds: [...new Set(threadExternalIds)], result };
   }
 
+  // A deal made from mail that never got the synced label has no emails at
+  // all, so look up its contact's conversations in this mailbox directly.
+  async discoverContactThreadExternalIds({
+    workspaceId,
+    messageChannel,
+    connectedAccount,
+    limit,
+  }: {
+    workspaceId: string;
+    messageChannel: MessageChannelEntity;
+    connectedAccount: ConnectedAccountEntity;
+    limit: number;
+  }): Promise<{ threadExternalIds: string[]; result: ThreadDiscoveryResult }> {
+    const result: ThreadDiscoveryResult = { discoveredThreads: 0, errors: 0 };
+    const threadExternalIds: string[] = [];
+
+    const ownDomain = connectedAccount.handle.split('@')[1]?.toLowerCase();
+    const contactHandles = (
+      await this.findOpenDealContactHandles({ workspaceId, limit })
+    ).filter((handle) => !handle.endsWith(`@${ownDomain}`));
+
+    if (contactHandles.length === 0) {
+      return { threadExternalIds, result };
+    }
+
+    const knownThreadExternalIds = await this.findChannelThreadExternalIds({
+      workspaceId,
+      messageChannelId: messageChannel.id,
+    });
+
+    const oAuth2Client = await this.googleOAuth2ClientProvider.getClient(
+      connectedAccount.id,
+    );
+    const gmailClient = google.gmail({ version: 'v1', auth: oAuth2Client });
+
+    for (const handle of contactHandles) {
+      try {
+        const response = await this.paced(() =>
+          gmailClient.users.threads.list({
+            userId: 'me',
+            q: `{from:${handle} to:${handle} cc:${handle}} newer_than:${CONTACT_THREAD_LOOKBACK_DAYS}d`,
+            maxResults: CONTACT_THREADS_PER_HANDLE,
+          }),
+        );
+
+        for (const thread of response.data.threads ?? []) {
+          if (
+            isDefined(thread.id) &&
+            !knownThreadExternalIds.has(thread.id)
+          ) {
+            threadExternalIds.push(thread.id);
+            result.discoveredThreads++;
+          }
+        }
+      } catch (error) {
+        result.errors++;
+        this.logger.warn(`Contact thread discovery failed: ${error.message}`);
+      }
+    }
+
+    return { threadExternalIds: [...new Set(threadExternalIds)], result };
+  }
+
+  private async findOpenDealContactHandles({
+    workspaceId,
+    limit,
+  }: {
+    workspaceId: string;
+    limit: number;
+  }): Promise<string[]> {
+    return this.workspaceOrmManager.executeInWorkspaceContext(async () => {
+      const opportunityRepository =
+        await this.workspaceOrmManager.getRepositoryWithoutPermissionChecks<OpportunityWorkspaceEntity>('opportunity');
+      const personRepository =
+        await this.workspaceOrmManager.getRepositoryWithoutPermissionChecks<PersonWorkspaceEntity>('person');
+
+      const opportunities = await opportunityRepository.find({
+        where: {
+          stage: Not(In(CLOSED_OPPORTUNITY_STAGES)),
+          pointOfContactId: Not(IsNull()),
+        },
+        select: { id: true, pointOfContactId: true },
+        order: { updatedAt: 'DESC' },
+        take: limit,
+      });
+
+      const personIds = [
+        ...new Set(
+          opportunities
+            .map((opportunity) => opportunity.pointOfContactId)
+            .filter(isDefined),
+        ),
+      ];
+
+      if (personIds.length === 0) {
+        return [];
+      }
+
+      const people = await personRepository.find({
+        where: { id: In(personIds) },
+        select: { id: true, emails: true },
+      });
+
+      return [
+        ...new Set(
+          people
+            .flatMap((person) => [
+              person.emails?.primaryEmail,
+              ...(person.emails?.additionalEmails ?? []),
+            ])
+            .filter(isNonEmptyString)
+            .map((handle) => handle.trim().toLowerCase()),
+        ),
+      ];
+    }, buildSystemAuthContext(workspaceId));
+  }
+
+  private async findChannelThreadExternalIds({
+    workspaceId,
+    messageChannelId,
+  }: {
+    workspaceId: string;
+    messageChannelId: string;
+  }): Promise<Set<string>> {
+    const associations =
+      await this.workspaceOrmManager.executeInWorkspaceContext(
+        async () => {
+          const associationRepository =
+            await this.workspaceOrmManager.getRepositoryWithoutPermissionChecks<MessageChannelMessageAssociationWorkspaceEntity>('messageChannelMessageAssociation');
+
+          return associationRepository.find({
+            where: { messageChannelId },
+            select: { id: true, messageThreadExternalId: true },
+          });
+        },
+        buildSystemAuthContext(workspaceId),
+      );
+
+    return new Set(
+      associations
+        .map((association) => association.messageThreadExternalId)
+        .filter(isDefined),
+    );
+  }
+
   private async paced<T>(call: () => Promise<T>): Promise<T> {
     try {
       return await call();
@@ -265,20 +418,11 @@ export class MessagingThreadCompletionService {
   }): Promise<{ messageThreadId: string; headerMessageIds: string[] }[]> {
     return this.workspaceOrmManager.executeInWorkspaceContext(async () => {
       const participantRepository =
-        await this.workspaceOrmManager.getRepository<MessageParticipantWorkspaceEntity>(
-          'messageParticipant',
-          { shouldBypassPermissionChecks: true },
-        );
+        await this.workspaceOrmManager.getRepositoryWithoutPermissionChecks<MessageParticipantWorkspaceEntity>('messageParticipant');
       const messageRepository =
-        await this.workspaceOrmManager.getRepository<MessageWorkspaceEntity>(
-          'message',
-          { shouldBypassPermissionChecks: true },
-        );
+        await this.workspaceOrmManager.getRepositoryWithoutPermissionChecks<MessageWorkspaceEntity>('message');
       const associationRepository =
-        await this.workspaceOrmManager.getRepository<MessageChannelMessageAssociationWorkspaceEntity>(
-          'messageChannelMessageAssociation',
-          { shouldBypassPermissionChecks: true },
-        );
+        await this.workspaceOrmManager.getRepositoryWithoutPermissionChecks<MessageChannelMessageAssociationWorkspaceEntity>('messageChannelMessageAssociation');
 
       const participants = await participantRepository.find({
         where: handles.map((handle) => ({ handle: ILike(handle) })),
@@ -381,10 +525,7 @@ export class MessagingThreadCompletionService {
       await this.workspaceOrmManager.executeInWorkspaceContext(
         async () => {
           const associationRepository =
-            await this.workspaceOrmManager.getRepository(
-              'messageChannelMessageAssociation',
-              { shouldBypassPermissionChecks: true },
-            );
+            await this.workspaceOrmManager.getRepositoryWithoutPermissionChecks('messageChannelMessageAssociation');
 
           return associationRepository.find({
             where: {

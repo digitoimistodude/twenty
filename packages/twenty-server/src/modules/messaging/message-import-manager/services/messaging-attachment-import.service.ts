@@ -196,10 +196,7 @@ export class MessagingAttachmentImportService {
     messageId: string;
   }): Promise<string[]> {
     const participantRepository =
-      await this.workspaceOrmManager.getRepository(
-        'messageParticipant',
-        { shouldBypassPermissionChecks: true },
-      );
+      await this.workspaceOrmManager.getRepositoryWithoutPermissionChecks('messageParticipant');
 
     const participants = await participantRepository.find({
       where: { messageId },
@@ -219,10 +216,7 @@ export class MessagingAttachmentImportService {
     }
 
     const personRepository =
-      await this.workspaceOrmManager.getRepository<PersonWorkspaceEntity>(
-        'person',
-        { shouldBypassPermissionChecks: true },
-      );
+      await this.workspaceOrmManager.getRepositoryWithoutPermissionChecks<PersonWorkspaceEntity>('person');
 
     // No select: the email composite is not selectable column by column.
     const people = await personRepository.find({
@@ -240,10 +234,7 @@ export class MessagingAttachmentImportService {
     }
 
     const opportunityRepository =
-      await this.workspaceOrmManager.getRepository<OpportunityWorkspaceEntity>(
-        'opportunity',
-        { shouldBypassPermissionChecks: true },
-      );
+      await this.workspaceOrmManager.getRepositoryWithoutPermissionChecks<OpportunityWorkspaceEntity>('opportunity');
 
     const opportunities = await opportunityRepository.find({
       where: { pointOfContactId: In(externalPersonIds) },
@@ -269,10 +260,7 @@ export class MessagingAttachmentImportService {
     result: MessageAttachmentImportResult;
   }): Promise<void> {
     const attachmentRepository =
-      await this.workspaceOrmManager.getRepository<AttachmentWorkspaceEntity>(
-        'attachment',
-        { shouldBypassPermissionChecks: true },
-      );
+      await this.workspaceOrmManager.getRepositoryWithoutPermissionChecks<AttachmentWorkspaceEntity>('attachment');
 
     const filename = part.filename ?? 'attachment';
 

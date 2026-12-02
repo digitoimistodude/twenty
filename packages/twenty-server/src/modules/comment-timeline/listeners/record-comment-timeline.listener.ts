@@ -7,15 +7,15 @@ import {
 import { isDefined } from 'twenty-shared/utils';
 import { In } from 'typeorm';
 
-import { OnDatabaseBatchEvent } from 'src/engine/api/graphql/graphql-query-runner/decorators/on-database-batch-event.decorator';
-import { DatabaseEventAction } from 'src/engine/api/graphql/graphql-query-runner/enums/database-event-action';
+import { OnDatabaseBatchEvent } from 'src/engine/workspace-event-emitter/decorators/on-database-batch-event.decorator';
+import { DatabaseEventAction } from 'src/engine/workspace-event-emitter/enums/database-event-action';
 import { WorkspaceOrmManager } from 'src/engine/twenty-orm/workspace-orm.manager';
 import { buildSystemAuthContext } from 'src/engine/twenty-orm/utils/build-system-auth-context.util';
 import { WorkspaceEventBatch } from 'src/engine/workspace-event-emitter/types/workspace-event-batch.type';
 import { TimelineActivityRepository } from 'src/modules/timeline/repositories/timeline-activity.repository';
 import { findFlatEntityByUniversalIdentifier } from 'src/engine/metadata-modules/flat-entity/utils/find-flat-entity-by-universal-identifier.util';
 import { WorkspaceManyOrAllFlatEntityMapsCacheService } from 'src/engine/metadata-modules/flat-entity/services/workspace-many-or-all-flat-entity-maps-cache.service';
-import { type TimelineActivityPayload } from 'src/modules/timeline/types/timeline-activity-payload';
+import { type TimelineActivityPayload } from 'src/modules/timeline/types/timeline-activity-payload.type';
 import { WorkspaceMemberWorkspaceEntity } from 'src/modules/workspace-member/standard-objects/workspace-member.workspace-entity';
 
 type RecordCommentRecord = {
@@ -163,9 +163,7 @@ export class RecordCommentTimelineListener {
 
     await this.workspaceOrmManager.executeInWorkspaceContext(async () => {
       const timelineActivityRepository =
-        await this.workspaceOrmManager.getRepository('timelineActivity', {
-          shouldBypassPermissionChecks: true,
-        });
+        await this.workspaceOrmManager.getRepositoryWithoutPermissionChecks('timelineActivity');
 
       await timelineActivityRepository.softDelete({
         timelineActivityTypeId: timelineActivityType.id,
@@ -227,12 +225,7 @@ export class RecordCommentTimelineListener {
 
     await this.workspaceOrmManager.executeInWorkspaceContext(async () => {
       const workspaceMemberRepository =
-        await this.workspaceOrmManager.getRepository(
-          WorkspaceMemberWorkspaceEntity,
-          {
-            shouldBypassPermissionChecks: true,
-          },
-        );
+        await this.workspaceOrmManager.getRepositoryWithoutPermissionChecks(WorkspaceMemberWorkspaceEntity);
 
       const workspaceMembers = await workspaceMemberRepository.findBy({
         userId: In(userIds),

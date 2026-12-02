@@ -71,7 +71,9 @@ export class ReadAttachmentTool implements Tool {
       shouldBuildEffectiveSelectFields: false,
     });
 
-    const attachment = found.result?.records[0];
+    const attachment = found.result?.records[0] as
+      | Record<string, unknown>
+      | undefined;
 
     if (!found.success || !isDefined(attachment)) {
       return {

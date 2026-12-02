@@ -90,10 +90,7 @@ export class MessagingImportAttachmentsCommand extends CommandRunner {
       await this.workspaceOrmManager.executeInWorkspaceContext(
         async () => {
           const associationRepository =
-            await this.workspaceOrmManager.getRepository(
-              'messageChannelMessageAssociation',
-              { shouldBypassPermissionChecks: true },
-            );
+            await this.workspaceOrmManager.getRepositoryWithoutPermissionChecks('messageChannelMessageAssociation');
 
           return associationRepository.find({
             where: {

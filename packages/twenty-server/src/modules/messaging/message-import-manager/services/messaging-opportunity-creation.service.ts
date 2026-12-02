@@ -398,9 +398,6 @@ export class MessagingOpportunityCreationService {
   }
 
   private async getRepository<T extends ObjectLiteral>(objectName: string) {
-    return this.workspaceOrmManager.getRepository<T>(
-      objectName,
-      { shouldBypassPermissionChecks: true },
-    );
+    return this.workspaceOrmManager.getRepositoryWithoutPermissionChecks<T>(objectName);
   }
 }

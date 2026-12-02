@@ -31,7 +31,7 @@ const buildService = (participants: Participant[]) => {
   const workspaceOrmManager = {
     executeInWorkspaceContext: async (callback: () => Promise<unknown>) =>
       callback(),
-    getRepository: async (objectName: string) => ({
+    getRepositoryWithoutPermissionChecks: (objectName: string) => ({
       find: async () => rowsByObjectName[objectName] ?? [],
     }),
   } as unknown as WorkspaceOrmManager;

@@ -14,6 +14,7 @@ import { GoogleOAuth2ClientProvider } from 'src/modules/connected-account/oauth2
 import { type MessageChannelMessageAssociationWorkspaceEntity } from 'src/modules/messaging/common/standard-objects/message-channel-message-association.workspace-entity';
 import { type MessageParticipantWorkspaceEntity } from 'src/modules/messaging/common/standard-objects/message-participant.workspace-entity';
 import { type MessageWorkspaceEntity } from 'src/modules/messaging/common/standard-objects/message.workspace-entity';
+import { MESSAGING_GMAIL_EXCLUDED_SYSTEM_LABELS } from 'src/modules/messaging/message-import-manager/drivers/gmail/constants/messaging-gmail-excluded-system-labels.constant';
 import { GmailGetMessagesService } from 'src/modules/messaging/message-import-manager/drivers/gmail/services/gmail-get-messages.service';
 import { MessagingSaveMessagesAndEnqueueContactCreationService } from 'src/modules/messaging/message-import-manager/services/messaging-save-messages-and-enqueue-contact-creation.service';
 import { type OpportunityWorkspaceEntity } from 'src/modules/opportunity/standard-objects/opportunity.workspace-entity';
@@ -103,7 +104,20 @@ export class MessagingThreadCompletionService {
 
         result.scannedThreads++;
 
+        const labelsOf = (externalId: string) =>
+          (
+            thread.data.messages?.find((message) => message.id === externalId)
+              ?.labelIds ?? []
+          ).join(',');
+
+        // Trash, spam and chat are never imported, so they are not missing either
         const externalIdsInGmail = (thread.data.messages ?? [])
+          .filter(
+            (message) =>
+              !(message.labelIds ?? []).some((labelId) =>
+                MESSAGING_GMAIL_EXCLUDED_SYSTEM_LABELS.includes(labelId),
+              ),
+          )
           .map((message) => message.id)
           .filter(isDefined);
 
@@ -145,6 +159,23 @@ export class MessagingThreadCompletionService {
             },
           ),
         );
+
+        // Whatever Gmail would not hand over stays out of the CRM, so it is a failure, not a skip
+        const returnedExternalIds = new Set(
+          messages.map((message) => message.externalId),
+        );
+        const notReturned = missingExternalIds.filter(
+          (externalId) => !returnedExternalIds.has(externalId),
+        );
+
+        if (notReturned.length > 0) {
+          result.errors++;
+          this.logger.warn(
+            `Thread completion failed for ${threadExternalId}: nothing to import for ${notReturned
+              .map((externalId) => `${externalId} [${labelsOf(externalId)}]`)
+              .join(', ')}`,
+          );
+        }
 
         if (messages.length === 0) {
           continue;

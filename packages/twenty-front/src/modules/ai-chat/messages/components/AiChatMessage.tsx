@@ -3,7 +3,6 @@ import { useLingui } from '@lingui/react/macro';
 import { currentWorkspaceMemberState } from '@/auth/states/currentWorkspaceMemberState';
 import { currentWorkspaceMembersState } from '@/auth/states/currentWorkspaceMembersState';
 import { useIsCurrentAiChatThreadReadOnly } from '@/ai-chat/threads/hooks/useIsCurrentAiChatThreadReadOnly';
-import { useAiChatSentMessageHandOff } from '@/ai-chat/messages/hooks/useAiChatSentMessageHandOff';
 import { styled } from '@linaria/react';
 import { type ReactNode } from 'react';
 
@@ -40,6 +39,8 @@ import { aiChatMessageReactionsFamilyState } from '@/ai-chat/states/server/aiCha
 import { AI_CHAT_UNGROUPED_MESSAGE_POSITION } from '@/ai-chat/messages/constants/AiChatUngroupedMessagePosition';
 import { aiChatThreadMessageFamilySelector } from '@/ai-chat/states/selectors/aiChatThreadMessageFamilySelector';
 import { isAiChatMessageOwn } from '@/ai-chat/messages/utils/isAiChatMessageOwn';
+import { isAiChatApplicationPromptMessage } from '@/ai-chat/messages/utils/isAiChatApplicationPromptMessage';
+import { AiChatApplicationPromptNotice } from '@/ai-chat/messages/components/AiChatApplicationPromptNotice';
 import { getAiChatMessageText } from '@/ai-chat/messages/utils/getAiChatMessageText';
 import { parseAiChatMessageQuote } from '@/ai-chat/messages/utils/parseAiChatMessageQuote';
 import { getAiChatSenderLabel } from '@/ai-chat/utils/getAiChatSenderLabel';
@@ -99,26 +100,18 @@ const StyledMessageRow = styled(StyledChatMessageRow)<{
 `;
 
 type AiChatUserMessageTextProps = {
-  messageId: string;
   children: ReactNode;
   isOtherMember: boolean;
   meta?: ReactNode;
 };
 
 const AiChatUserMessageText = ({
-  messageId,
   children,
   isOtherMember,
   meta,
 }: AiChatUserMessageTextProps) => {
-  const sentMessageHandOffRef = useAiChatSentMessageHandOff(messageId);
-
   return (
-    <StyledChatMessageBubble
-      isUser
-      isOtherMember={isOtherMember}
-      ref={sentMessageHandOffRef}
-    >
+    <StyledChatMessageBubble isUser isOtherMember={isOtherMember}>
       <ChatMessageBubbleContent meta={meta} isSpacerReservedByContent>
         <AiChatUserMessageCollapsibleContent>
           {children}
@@ -227,6 +220,40 @@ export const AiChatMessage = ({
   const hasDaySeparator = isAiChatInboxEnabled && isFirstOfDay;
   const isFirstUnread =
     isAiChatInboxEnabled && aiChatFirstUnreadMessageId === messageId;
+  const separators = (
+    <>
+      {hasDaySeparator && (
+        <ChatMessageDaySeparator
+          date={createdAt}
+          isFirstUnread={isFirstUnread}
+        />
+      )}
+      {isFirstUnread && !hasDaySeparator && (
+        <LabeledSeparator
+          labelPosition="end"
+          tone="danger"
+          hasStartMarker
+        >{t`New`}</LabeledSeparator>
+      )}
+    </>
+  );
+
+  const attachments = aiChatMessage.parts
+    .filter(isExtendedFileUIPart)
+    .map(getFieldFilesValueFromFilePart);
+
+  if (isAiChatApplicationPromptMessage(aiChatMessage)) {
+    return (
+      <>
+        {separators}
+        <AiChatApplicationPromptNotice message={aiChatMessage} />
+        {isNonEmptyArray(attachments) && (
+          <ChatMessageAttachments files={attachments} isRightAligned={false} />
+        )}
+      </>
+    );
+  }
+
   const hasFooter =
     hasContent && (!isAiChatInboxEnabled || hasReactions || hasFooterTimestamp);
   const isTightlyGroupedWithNext =
@@ -239,9 +266,6 @@ export const AiChatMessage = ({
     !shouldShowError &&
     isToolsOnlyAiChatMessage(aiChatMessage);
 
-  const attachments = aiChatMessage.parts
-    .filter(isExtendedFileUIPart)
-    .map(getFieldFilesValueFromFilePart);
   const messageText = getAiChatMessageText(aiChatMessage);
   const messageQuote =
     isAiChatInboxEnabled && isUser
@@ -256,6 +280,7 @@ export const AiChatMessage = ({
       );
   const messageContent = (
     <AiChatMessagePartsRenderer
+      messageId={messageId}
       isUserMessage={isUser}
       isLastMessageStreaming={isLastMessageStreaming}
       messageParts={messageParts}
@@ -287,19 +312,7 @@ export const AiChatMessage = ({
 
   return (
     <>
-      {hasDaySeparator && (
-        <ChatMessageDaySeparator
-          date={createdAt}
-          isFirstUnread={isFirstUnread}
-        />
-      )}
-      {isFirstUnread && !hasDaySeparator && (
-        <LabeledSeparator
-          labelPosition="end"
-          tone="danger"
-          hasStartMarker
-        >{t`New`}</LabeledSeparator>
-      )}
+      {separators}
       <StyledMessageRow
         isRightAligned={isRightAligned}
         isTightlyGroupedWithNext={isTightlyGroupedWithNext}
@@ -345,7 +358,6 @@ export const AiChatMessage = ({
           )}
           {!isToolsOnlyTurn && isUser && (
             <AiChatUserMessageText
-              messageId={messageId}
               isOtherMember={isOtherMemberMessage}
               meta={bubbleTime}
             >

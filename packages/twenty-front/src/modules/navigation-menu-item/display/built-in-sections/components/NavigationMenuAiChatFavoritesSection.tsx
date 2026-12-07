@@ -6,26 +6,21 @@ import { useAiChatThreadClick } from '@/ai-chat/threads/hooks/useAiChatThreadCli
 import { NavigationDrawerInboxFavoritesSection } from '@/inbox/components/NavigationDrawerInboxFavoritesSection';
 import { inboxFavoriteThreadsSelector } from '@/inbox/states/selectors/inboxFavoriteThreadsSelector';
 import { useAtomStateValue } from '@/ui/utilities/state/jotai/hooks/useAtomStateValue';
-import { useIsFeatureEnabled } from '@/workspace/hooks/useIsFeatureEnabled';
-import { FeatureFlagKey } from '~/generated-metadata/graphql';
 
 type NavigationMenuAiChatFavoritesSectionProps = {
+  visibleItemLimit?: number | null;
   headerAction?: ReactNode;
 };
 
 export const NavigationMenuAiChatFavoritesSection = ({
+  visibleItemLimit,
   headerAction,
 }: NavigationMenuAiChatFavoritesSectionProps) => {
   const { t } = useLingui();
   const currentThreadId = useAiChatPageThreadId();
-  const isAiChatInboxEnabled = useIsFeatureEnabled(
-    FeatureFlagKey.IS_AI_CHAT_INBOX_ENABLED,
-  );
-  const { handleThreadClick } = useAiChatThreadClick(
-    isAiChatInboxEnabled
-      ? { shouldOpenInFullPage: true }
-      : { resetNavigationStack: true },
-  );
+  const { handleThreadClick } = useAiChatThreadClick({
+    shouldOpenInFullPage: true,
+  });
   const inboxFavoriteThreads = useAtomStateValue(inboxFavoriteThreadsSelector);
 
   return (
@@ -34,6 +29,7 @@ export const NavigationMenuAiChatFavoritesSection = ({
       threads={inboxFavoriteThreads}
       currentThreadId={currentThreadId}
       onThreadClick={handleThreadClick}
+      visibleItemLimit={visibleItemLimit}
       headerAction={headerAction}
     />
   );

@@ -1,4 +1,5 @@
 import { useLingui } from '@lingui/react/macro';
+import { isDefined } from 'twenty-shared/utils';
 
 import { NAVIGATION_MENU_BUILT_IN_SECTIONS } from '@/navigation-menu-item/common/constants/NavigationMenuBuiltInSections';
 import { NavigationMenuBuiltInSection } from '@/navigation-menu-item/display/built-in-sections/components/NavigationMenuBuiltInSection';
@@ -11,7 +12,13 @@ import { type NavigationMenuItem } from '~/generated-metadata/graphql';
 type NavigationMenuEditableBuiltInSectionProps = {
   section: Pick<
     NavigationMenuItem,
-    'id' | 'name' | 'icon' | 'parentId' | 'type' | 'builtInSectionKey'
+    | 'id'
+    | 'name'
+    | 'icon'
+    | 'parentId'
+    | 'type'
+    | 'builtInSectionKey'
+    | 'visibleItemLimit'
   >;
 };
 
@@ -19,13 +26,16 @@ export const NavigationMenuEditableBuiltInSection = ({
   section,
 }: NavigationMenuEditableBuiltInSectionProps) => {
   const { t } = useLingui();
-  const { isBuiltInSectionAvailable } =
+  const { isBuiltInSectionAvailable, hasBuiltInSectionFeatureFlags } =
     useNavigationMenuBuiltInSectionAvailability();
   const builtInSection = NAVIGATION_MENU_BUILT_IN_SECTIONS.find(
     ({ key }) => key === section.builtInSectionKey,
   );
 
-  if (builtInSection === undefined) {
+  if (
+    !isDefined(builtInSection) ||
+    !hasBuiltInSectionFeatureFlags(builtInSection.key)
+  ) {
     return null;
   }
 
